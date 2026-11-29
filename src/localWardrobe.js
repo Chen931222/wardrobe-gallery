@@ -597,6 +597,38 @@ export function guessPart(bitmap) {
   return guessPartFromMask((x, y) => alpha[(y * W + x) * 4 + 3] > 128, W, H);
 }
 
+/** 上衣是短袖還是長袖,照去背後的形狀猜(2026-11-29)。
+ *  為什麼要猜:推薦判斷冷熱看品名裡的「長袖」「毛衣」(wishCheck guessWarmth),一次加好幾件取的名字只有「灰色上衣」,
+ *  每件上衣都被當短袖。實測 8 件的衣櫃:體感 33° 有 62% 配到帽T、毛衣、羽絨;12° 有 43% 配到短袖T。
+ *  怎麼猜:外框最左、最右各 10% 寬那一條,最低有衣服的地方在幾成高,取兩邊比較高的那個。長袖的袖子一路到下襬附近,
+ *  短袖的袖口在上半截就結束。≥ SLEEVE_LONG 當長袖。
+ *  實測(2026-11-29,站主 photos/ 110 張用 cutoutWhole 重跑,上衣＋外套 68 張,答案用看的標):60/68 = 88%,全部當短袖是 43%。
+ *  門檻是在衣櫃現成的去背圖上挑的(65 件 60 對),沒為這批重調。錯的 8 張:短袖說成長袖 7(背心、袖子貼著身體垂下來的寬版短袖、
+ *  去背多留一塊底的),長袖說成短袖 1(西裝外套)。所以一定要讓人看得到、改得了,不能當成事實。
+ *  限制:照片都是站主拍的(平放、由上往下、一張一件);厚薄(長袖T／毛衣／羽絨)形狀分不出來。腳本 work/sleeve-guess-2026-11-29/ */
+export const SLEEVE_LONG = 0.65;
+export function sleeveFromMask(on, W, H) {
+  let x0 = W, x1 = -1, y0 = H, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (on(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  if (x1 < 0 || bh < 8 || bw < 8) return null;
+  const strip = Math.max(1, Math.round(bw * 0.1));
+  const lowest = (from, to) => { for (let y = y1; y >= y0; y--) for (let x = from; x <= to; x++) if (on(x, y)) return (y - y0) / (bh - 1); return 0; };
+  const end = Math.min(lowest(x0, x0 + strip - 1), lowest(x1 - strip + 1, x1));
+  return end >= SLEEVE_LONG ? "long" : "short";
+}
+export function guessSleeve(bitmap) {
+  const W = 64;
+  const H = Math.max(8, Math.round((bitmap.height / bitmap.width) * W));
+  const canvas = Object.assign(document.createElement("canvas"), { width: W, height: H });
+  const context = canvas.getContext("2d");
+  context.drawImage(bitmap, 0, 0, W, H);
+  const alpha = context.getImageData(0, 0, W, H).data;
+  return sleeveFromMask((x, y) => alpha[(y * W + x) * 4 + 3] > 128, W, H);
+}
+/** 品名裡的叫法:「短袖上衣」「長袖上衣」。guessWarmth 認「長袖」,沒寫的當短袖 */
+export const SLEEVE_NOUN = { long: "長袖上衣", short: "短袖上衣" };
+
 /** 衣服是不是斜放、橫放(2026-11-02 本人「加入提醒照片放歪了」:橫放的褲子被猜成上衣,入口說還差下身;人台上也是斜的)。
  *  用遮罩的二階動差找主軸:夠長(主軸／副軸 ≥ 1.6)又偏離直立 25° 以上才算。上衣、外套接近方的,長度不夠,不會被算進來;
  *  鞋、包、皮帶這些配件本來就可能是橫的,只拿上衣、外套、下身來判(TILT_PARTS)。

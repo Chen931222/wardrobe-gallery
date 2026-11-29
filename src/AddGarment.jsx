@@ -1,7 +1,7 @@
 // [本 fork 新增] 上游 tandpfun/wardrobe 沒有此檔,整份由本 fork 撰寫。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Eraser, HandTap, Plus, SpinnerGap, X } from "@phosphor-icons/react";
-import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessPart, looksTilted, productUrlProblem, refillGaps, saveLocalItem, shrinkImage, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
+import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessPart, guessSleeve, looksTilted, productUrlProblem, refillGaps, saveLocalItem, shrinkImage, SLEEVE_NOUN, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
 import { fetchBrandProduct, fetchProductPage, parseBrandLink, partFromName, partFromProduct, sameProduct } from "./brandLink.js";
 import { findSameStyle, findSimilar, fitChoices, kindChoices, kindLabel } from "./wishCheck.js";
@@ -202,7 +202,8 @@ const STORE_PARTS = ["upperbody", "wholebody_up", "lowerbody", "shoes", "bag"];
    「灰色上衣」「黑色褲子」。不上傳照片、不另外下載模型;品牌從照片認不出來,只有貼連結才有。
    「下身」當名字不像話,叫褲子(站主 104 件的下身大多是褲子;裙子猜錯了自己改) */
 const NAME_NOUN = { lowerbody: "褲子", bag: "包", accessories_up: "配件", carry: "小物" };
-export const autoName = (color, part) => (part ? `${colorName(color) || ""}${NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
+/* sleeve(2026-11-29):上衣照形狀猜的 "long"／"short",名字寫成「灰色長袖上衣」,推薦才分得出冷熱(localWardrobe guessSleeve) */
+export const autoName = (color, part, sleeve = null) => (part ? `${colorName(color) || ""}${(part === "upperbody" && SLEEVE_NOUN[sleeve]) || NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
 
 const storeName = (draft) => [draft.name.trim(), `${draft.fit || ""}${draft.kind || ""}`].filter(Boolean).join(" ");
 
@@ -677,8 +678,10 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
   // 照片放歪了(2026-11-02 本人):去背好就看一次,上衣、外套、下身斜了 25° 以上才講。分類還沒選就照形狀猜那一類來判
   const [tilt, setTilt] = useState(null);
   const [shapePart, setShapePart] = useState(null);   // 沒選分類時,照去背形狀猜的(名稱預填用)
+  const [shapeSleeve, setShapeSleeve] = useState(null);   // 上衣照形狀猜的短袖／長袖(名稱預填用);放歪的不猜。店裡比一下(store)不走這裡,存成「X色上衣」
   useEffect(() => {
     setTilt(null);
+    setShapeSleeve(null);
     if (!draft?.blob || store) return undefined;
     let alive = true;
     (async () => {
@@ -689,6 +692,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
         if (alive && !draft.part) setShapePart(part);
         const result = TILT_PARTS.includes(part) ? looksTilted(bitmap) : null;
         if (alive && result?.tilted) setTilt(result);
+        if (alive && part === "upperbody" && !result?.tilted) setShapeSleeve(guessSleeve(bitmap));
       } catch { /* 讀不到就不講 */ } finally { bitmap?.close?.(); }
     })();
     return () => { alive = false; };
@@ -748,7 +752,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
       draft.part = guessed || "upperbody";
       partGuessed = true;
     }
-    const name = typed || autoName(draft.color, draft.part) || (draft.wishlist ? "想買的單品" : "新單品");
+    const name = typed || autoName(draft.color, draft.part, shapeSleeve) || (draft.wishlist ? "想買的單品" : "新單品");
     // 存不進去要講(2026-10-21 iPad 無痕實測:舊版沒接這個錯,按了「加入衣櫃」什麼都沒發生,表單也不關)
     try {
       await saveLocalItem({
@@ -1266,7 +1270,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
               <input
                 value={draft.name}
                 onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
-                placeholder={autoName(draft.color, draft.part || shapePart) ? `沒填就叫「${autoName(draft.color, draft.part || shapePart)}」，可以改` : draft.wishlist ? "例:GU 寬版牛仔褲" : "例:白色帆布鞋"}
+                placeholder={autoName(draft.color, draft.part || shapePart, shapeSleeve) ? `沒填就叫「${autoName(draft.color, draft.part || shapePart, shapeSleeve)}」` : draft.wishlist ? "例:GU 寬版牛仔褲" : "例:白色帆布鞋"}
               />
             </label>
 

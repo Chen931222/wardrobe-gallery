@@ -3879,6 +3879,7 @@ h1, h2, h3 {
 .batch-text { display: grid; gap: 2px; min-width: 0; }
 .batch-text b { font-weight: 600; font-size: 14px; color: var(--ink); }
 .batch-text small { font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.batch-fix { flex: none; margin-left: auto; min-height: 44px; padding-inline: 8px; white-space: nowrap; }   /* 手指按得到:44px */
 .batch-row.is-work { border-color: var(--control); }
 .batch-row.is-fail .batch-text small { color: var(--danger); }
 .batch-actions { align-items: center; justify-content: space-between; flex-wrap: wrap; }

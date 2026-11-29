@@ -1677,7 +1677,11 @@ export function App() {
     await settleRefresh();
     let mine = [];
     try {
+      // 單品頁改的名稱、分類存在編輯紀錄(localStorage),不在 IndexedDB:要疊上去,不然照改之前的名字算冷熱
+      // (2026-11-29 驗收:把「長袖上衣」改成「短袖上衣」後,這裡還是當長袖)
+      const edits = readEdits();
       mine = ((await loadLocalItems()) || [])
+        .map((item) => { const { part, ...patch } = edits[item.id] || {}; return { ...item, ...patch, ...(isPart(part) ? { part } : {}) }; })
         .filter((item) => !item.wishlist && !item.trashedAt)
         .map((item) => (item.warmth === undefined ? { ...item, warmth: guessWarmth(item) } : item));
     } catch { return false; }
@@ -1698,7 +1702,7 @@ export function App() {
       noteRecommendation(result.outfit, result.recalled);
       rememberWearing(result.outfit, "mine");
       setPendingOutfit(result.outfit);
-      setPendingDaily({ weather, reasons: [`剛放進衣櫃的 ${saved} 件,分類是猜的;配錯了到衣櫃點開那件改分類。`, ...(result.reasons || [])], details: result.details || [] });
+      setPendingDaily({ weather, reasons: [`剛放進衣櫃的 ${saved} 件,分類和上衣的短袖長袖是猜的。配錯了到衣櫃點開那件改:品名有「長袖」才會當長袖。`, ...(result.reasons || [])], details: result.details || [] });
       setView("styling");
       window.scrollTo({ top: 0 });
       say(`${saved} 件放進衣櫃了,照今天的天氣配了一套。`);
