@@ -3879,7 +3879,10 @@ h1, h2, h3 {
 .batch-text { display: grid; gap: 2px; min-width: 0; }
 .batch-text b { font-weight: 600; font-size: 14px; color: var(--ink); }
 .batch-text small { font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
-.batch-fix { flex: none; margin-left: auto; min-height: 44px; padding-inline: 8px; white-space: nowrap; }   /* 手指按得到:44px */
+/* 上衣那一列的選單(2026-11-29):44px 手指按得到;16px 字 iOS 點了才不會整頁放大 */
+.batch-kind { flex: none; margin-left: auto; min-height: 44px; width: 5.4em; padding: 0 2px 0 8px; border: 1px solid var(--control); border-radius: 0;
+  background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
+.batch-kind:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .batch-row.is-work { border-color: var(--control); }
 .batch-row.is-fail .batch-text small { color: var(--danger); }
 .batch-actions { align-items: center; justify-content: space-between; flex-wrap: wrap; }

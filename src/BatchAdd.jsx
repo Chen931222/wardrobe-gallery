@@ -2,7 +2,9 @@
 // 新增視窗「拍照或選照片」一次選 2 張以上就走這裡:每張整張去背、照形狀猜分類、照顏色取名,好了就放進衣櫃,
 // 不框、不填、不確認。猜的標「分類是猜的」,錯了到衣櫃點開那件改。一次只算一張(cutout.js 本來就排隊),一張失敗跳下一張。
 // 限制:不框就整張去背,背景亂、兩件入鏡的照片會比單張流程差;分類只猜得出上衣、下身、鞋、皮帶(guessPart),外套會被當上衣。
-// 2026-11-29:上衣順便猜短袖、長袖(guessSleeve,88%),寫進品名,推薦才分得出冷熱;每件上衣旁邊一顆按鈕,猜錯按一下改。
+// 2026-11-29:上衣順便猜短袖、長袖(guessSleeve,88%),寫進品名,推薦才分得出冷熱。
+// 同日第二版:每件上衣右邊一個選單,短袖／長袖／厚上衣／外套／厚外套。外套、厚薄形狀猜不出來(今天重跑站主 110 張,十幾件外套全被當上衣),
+// 只能讓人選;選了改品名和分類,推薦照品名算保暖(wishCheck guessWarmth 認「短袖」「長袖」「厚上衣」「厚外套」)。
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "@phosphor-icons/react";
@@ -23,6 +25,15 @@ const SHORTS_RATIO = 1.35;   // 去背修邊後 高/寬:平放的長褲 1.6 以�
 // 比長褲還窄的當鞋;重疊那段分不出來,照實標「分類是猜的」
 const SHOE_RATIO = 2.2;
 
+// 上衣那一列的選單。noun 寫進品名(推薦看品名判斷冷熱),label 是選單上的字(手機上選單要窄,說明寫在上面那段)
+const KINDS = {
+  short: { noun: SLEEVE_NOUN.short, part: "upperbody", label: "短袖" },
+  long: { noun: SLEEVE_NOUN.long, part: "upperbody", label: "長袖" },
+  thick: { noun: "厚上衣", part: "upperbody", label: "厚上衣" },
+  outer: { noun: "外套", part: "wholebody_up", label: "外套" },
+  thickOuter: { noun: "厚外套", part: "wholebody_up", label: "厚外套" },
+};
+
 const STALL_MS = 60000;   // 跟單張流程同一條:下載模型 60 秒沒進度就停
 
 /**
@@ -40,11 +51,14 @@ export function BatchAdd({ files, existing, cut, errorText, note = "", onDone })
   const [stopped, setStopped] = useState("");   // 整批停下來的原因(模型下載停住)
   const stopRef = useRef(false);
   const previewsRef = useRef([]);
-  const takenRef = useRef(null);   // 用掉的品名:一張張取名、按「改成長袖」換名字都要避開
+  const takenRef = useRef(null);   // 用掉的品名:一張張取名、選單改名都要避開
+  const rowsRef = useRef([]);       // 選單排隊存的時候讀最新的那一列(連按方向鍵,前一次還沒存完)
+  const savingRef = useRef(new Map());   // 每一列正在存的那一次:同一列一次存一個,照順序
   if (!takenRef.current) takenRef.current = new Set(existing.map((item) => item.name));
 
   const saved = rows.filter((row) => row.state === "saved").length;
   const left = rows.filter((row) => row.state === "wait" || row.state === "work").length;
+  rowsRef.current = rows;
   const update = (index, patch) => setRows((current) => current.map((row) => (row.index === index ? { ...row, ...patch } : row)));
 
   useEffect(() => {
@@ -102,7 +116,7 @@ export function BatchAdd({ files, existing, cut, errorText, note = "", onDone })
           if (owned === 5) track("第 5 件");
           const preview = URL.createObjectURL(result.blob);
           previewsRef.current.push(preview);
-          if (alive) update(index, { state: "saved", text: "", preview, name, part, tilted, id, sleeve });
+          if (alive) update(index, { state: "saved", text: "", preview, name, part, tilted, id, kind: sleeve, top: part === "upperbody" });
         } catch (cause) {
           console.error(cause);
           if (!alive) break;
@@ -135,26 +149,35 @@ export function BatchAdd({ files, existing, cut, errorText, note = "", onDone })
     };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 袖長猜錯:按一下,品名的「短袖」「長袖」對調(推薦看品名判斷冷熱)。存不進去就退回原樣、在那一列講。
-  // 放歪沒猜的上衣(sleeve 是 null,品名只叫「上衣」,推薦當短袖)也能按:先變長袖,再按變短袖
-  const flipSleeve = async (row) => {
-    const to = row.sleeve === "long" ? "short" : "long";
+  // 上衣那一列選了哪一種:品名尾巴換掉(「灰色短袖上衣」→「灰色外套」)、分類跟著改、不再標「分類是猜的」。
+  // 存不進去就退回原樣、在那一列講。放歪沒猜的(kind 是 null,品名只叫「上衣」)也能選。
+  // 存檔中不鎖選單(驗收 2026-11-29:Windows 上方向鍵一按就改值,鎖住選單游標就掉到整頁,之後按不動),同一列照順序存
+  const setKind = (index, kind) => {
+    const before = savingRef.current.get(index) || Promise.resolve();
+    const next = before.then(() => applyKind(index, kind));
+    savingRef.current.set(index, next);
+  };
+  const applyKind = async (index, kind) => {
+    const row = rowsRef.current.find((item) => item.index === index);
+    const info = KINDS[kind];
+    if (!row || !info || kind === row.kind) return;
     const plain = row.name.replace(/ \d+$/, "");
-    const from = row.sleeve ? SLEEVE_NOUN[row.sleeve] : NOUN.upperbody;
-    const base = plain.endsWith(from) ? `${plain.slice(0, -from.length)}${SLEEVE_NOUN[to]}` : plain;
+    const from = row.kind ? KINDS[row.kind].noun : NOUN.upperbody;
+    const base = plain.endsWith(from) ? `${plain.slice(0, -from.length)}${info.noun}` : plain;
     const taken = takenRef.current;
     let name = base;
     for (let n = 2; taken.has(name); n += 1) name = `${base} ${n}`;
     taken.add(name);
-    update(row.index, { sleeve: to, name, busy: true, fixFailed: false });
+    const before = { kind: row.kind, name: row.name, part: row.part, picked: row.picked };
+    update(row.index, { kind, name, part: info.part, picked: true, busy: true, fixFailed: false });
     try {
-      await updateLocalItem(row.id, { name });
-      taken.delete(row.name);
+      await updateLocalItem(row.id, { name, part: info.part, partGuessed: false });
+      taken.delete(before.name);
       update(row.index, { busy: false });
     } catch (cause) {
       console.error(cause);
       taken.delete(name);
-      update(row.index, { sleeve: row.sleeve, name: row.name, busy: false, fixFailed: true });
+      update(row.index, { ...before, busy: false, fixFailed: true });
     }
   };
 
@@ -179,7 +202,7 @@ export function BatchAdd({ files, existing, cut, errorText, note = "", onDone })
         </button>
         <h2 id="batch-title" className="add-step">一次加 {files.length} 件</h2>
         {note && <small className="add-hint">{note}</small>}
-        <small className="add-hint">每張整張去背、照形狀猜分類，好了就直接放進衣櫃，不用一件件填。分類只猜得準上衣、褲子；鞋、包、外套常猜錯，都標「分類是猜的」，到衣櫃點開那件改。上衣的短袖、長袖也是猜的，推薦靠它分冷熱，猜錯按右邊改。照片在這台裝置上處理，不會上傳。</small>
+        <small className="add-hint">每張整張去背、照形狀猜分類，好了就直接放進衣櫃，不用一件件填。分類只猜得準上衣、褲子；鞋、包、外套常猜錯，都標「分類是猜的」，到衣櫃點開那件改。上衣是短袖還是長袖也是猜的，推薦靠它分冷熱；猜錯了，或其實是厚上衣（帽T、大學T）、外套、厚外套（羽絨、大衣），在右邊選。照片在這台裝置上處理，不會上傳。</small>
         <ol className="batch-list">
           {rows.map((row) => (
             <li key={row.index} className={`batch-row is-${row.state}`}>
@@ -187,18 +210,19 @@ export function BatchAdd({ files, existing, cut, errorText, note = "", onDone })
               <span className="batch-text">
                 <b>{row.state === "saved" ? row.name : `第 ${row.index + 1} 張`}</b>
                 <small>
-                  {row.state === "saved" ? `放進衣櫃了・猜是${PARTS[row.part]?.singular || "上衣"}${row.tilted ? "・照片放歪了,分類可能不對,點開按「換圖」重拍" : ""}${row.fixFailed ? "・袖長沒改成功,再按一次" : ""}`
+                  {row.state === "saved" ? `放進衣櫃了${row.top ? (row.picked ? "" : "・猜的") : `・猜是${PARTS[row.part]?.singular || "上衣"}`}${row.tilted ? "・照片放歪了,分類可能不對,點開按「換圖」重拍" : ""}${row.fixFailed ? "・沒改成功,再選一次" : ""}`
                     : row.state === "work" ? row.text || "去背中…"
                       : row.state === "fail" ? row.text
                         : row.state === "skip" ? "沒處理"
                           : "排隊中"}
                 </small>
               </span>
-              {row.state === "saved" && row.part === "upperbody" && (
-                <button type="button" className="secondary-button batch-fix" disabled={row.busy} onClick={() => flipSleeve(row)}
-                  aria-label={`把「${row.name}」改成${row.sleeve === "long" ? "短袖" : "長袖"}`}>
-                  改成{row.sleeve === "long" ? "短袖" : "長袖"}
-                </button>
+              {row.state === "saved" && row.top && (
+                <select className="batch-kind" value={row.kind || ""} aria-busy={row.busy || undefined}
+                  aria-label={`「${row.name}」是哪一種`} onChange={(event) => setKind(row.index, event.target.value)}>
+                  {!row.kind && <option value="" disabled>上衣</option>}
+                  {Object.entries(KINDS).map(([key, info]) => <option key={key} value={key}>{info.label}</option>)}
+                </select>
               )}
             </li>
           ))}

@@ -223,6 +223,39 @@ export function colorRole(item) {
   return { role: "accent", why: "" };
 }
 
+/* ---------- 理由句的小幫手(2026-11-29) ---------- */
+const LOW_KEY = "整套都是百搭的低調色,顏色不會打架";
+
+/** 「,這套是短袖配短褲」「,這套是厚上衣配長褲」。看保暖度(站主的是標的,自己加的是照品名猜的);
+ *  背心、短袖、裙子先看名字和標籤(站主有件 Oversize T 保暖度標 2,標籤寫 short sleeve,不能叫長袖) */
+function wornWords(top, bottom) {
+  if (!top || !bottom) return "";
+  const topText = itemText(top), bottomText = itemText(bottom);
+  const warmth = top.warmth ?? 1;
+  const topWord = /背心|tank|sleeveless|無袖/.test(topText) ? "背心"
+    : /短袖|五分袖|半袖|short[- ]sleeve/.test(topText) ? "短袖"
+      : warmth >= 3 ? "厚上衣" : warmth >= 2 ? "長袖" : "短袖";   // 3 是帽T、大學T,也是一次加好幾件選「厚上衣」的那種;跟 4(毛衣)分開叫讀起來像兩回事
+  const skirt = /裙|skirt/.test(bottomText);
+  const bottomWord = (bottom.warmth ?? 3) <= 1 ? (skirt ? "短裙" : "短褲") : (skirt ? "長裙" : "長褲");
+  return `,這套是${topWord}配${bottomWord}`;
+}
+
+/** 整套都是低調色時,講是哪幾個顏色(品名寫的顏色優先,同 colorLabel;品名寫「米色」照講,colorLabel 沒有單獨的米)。
+ *  有一件認不出顏色就用舊句子:不然「混色」那件被濾掉,會講成「整套都是黑色」(2026-11-29 驗收)。
+ *  引擎把很深、很淡的有彩色也當底色(酒紅、深梅紫、墨綠):點名時不說「低調色」,說「不搶眼」 */
+function lowKeyLine(pieces) {
+  const worn = pieces.filter(Boolean);
+  const names = worn.map((item) => (/米色/.test(item.name || "") ? "米色" : colorLabel(item.name, item.color)));
+  if (!names.length || names.some((name) => !name || name === "混色")) return LOW_KEY;
+  const unique = [...new Set(names)];
+  const colorful = unique.some((name) => /紅|紫|粉|黃|橘/.test(name) || (/綠/.test(name) && !/橄欖/.test(name)));
+  if (unique.length === 1) return `整套都是${unique[0]},顏色不會打架`;
+  return colorful ? `${unique.join("、")}都不搶眼,不會打架` : `${unique.join("、")}都是百搭的低調色,不會打架`;
+}
+
+/* 試過加「X 昨天才穿過,這次換別件」(2026-11-29):站主衣櫃 1080 次推薦裡 891 次都會冒出來,
+   等於又多一句每次都一樣的話,拿掉了。量測在 work/reasons-2026-11-29/ */
+
 export function colorScore(items) {
   const accents = [];
   const accentItems = [];
@@ -231,7 +264,7 @@ export function colorScore(items) {
   }
   // 理由用穿搭的話講(2026-10-19 評論:「全中性色」「中性色打底一個主色」是規則的說法)。分數照舊
   if (accents.length <= 1) {
-    return { score: 2, label: accents.length ? `只有「${shortName(accentItems[0]?.name, 12)}」有顏色,其他低調色襯著它` : "整套都是百搭的低調色,顏色不會打架" };
+    return { score: 2, label: accents.length ? `只有「${shortName(accentItems[0]?.name, 12)}」有顏色,其他低調色襯著它` : LOW_KEY };
   }
   // 兩個以上主色:色相接近(同家族/鄰近 60°)可接受,差太遠扣分;其中一個顏色不飽和(霧霧的)就沒那麼衝
   let worst = 0, vivid = true;
@@ -1497,7 +1530,8 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
     reasons.push(`為「${intent.label}」${tail}`);
   }
   const feel = weather.feelsLike;
-  const advice = feel >= 28 ? "選透氣的穿" : feel >= 22 ? "薄長袖或短袖都行" : feel >= 16 ? "記得保暖" : "穿暖一點";
+  // 天氣那句後面接這套實際穿了什麼(2026-11-29):舊版只有「體感 33°,選透氣的穿」,訪客衣櫃 24° 以上 120 次推薦理由一字不差
+  const advice = `${feel >= 28 ? "選透氣的穿" : feel >= 22 ? "薄長袖或短袖都行" : feel >= 16 ? "記得保暖" : "穿暖一點"}${wornWords(best.top, best.bottom)}`;
   // 外面很熱、人說冷:多半是冷氣房、圖書館。外套要講成「帶著進室內穿」,不是「早晚偏涼」
   const indoorCold = intent?.warmthDelta < 0 && forecast.feelsLike >= 28;
   if (intent?.warmthDelta) {
@@ -1562,7 +1596,7 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
     reasons.push(why.length
       ? `照「${intent.palette.label}」挑,不過${why.join(";")}`
       : `照「${intent.palette.label}」挑,整套都在這個色系`);
-  } else if (colorInfo.score > 0) reasons.push(colorInfo.label);
+  } else if (colorInfo.score > 0) reasons.push(colorInfo.label === LOW_KEY ? lowKeyLine([best.top, best.bottom, best.outer]) : colorInfo.label);
 
   // 誠實:說了要正式/得體,但櫃裡湊不出來時講清楚,別假裝挑到了
   if (intent?.formality === "formal" || intent?.formality === "smart") {

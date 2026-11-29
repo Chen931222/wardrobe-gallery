@@ -1702,7 +1702,7 @@ export function App() {
       noteRecommendation(result.outfit, result.recalled);
       rememberWearing(result.outfit, "mine");
       setPendingOutfit(result.outfit);
-      setPendingDaily({ weather, reasons: [`剛放進衣櫃的 ${saved} 件,分類和上衣的短袖長袖是猜的。配錯了到衣櫃點開那件改:品名有「長袖」才會當長袖。`, ...(result.reasons || [])], details: result.details || [] });
+      setPendingDaily({ weather, reasons: [`剛放進衣櫃的 ${saved} 件,沒在清單上選過的,分類和上衣厚薄是猜的。配錯了到衣櫃點開那件改:推薦看品名分冷熱,例如寫「長袖」「毛衣」。`, ...(result.reasons || [])], details: result.details || [] });
       setView("styling");
       window.scrollTo({ top: 0 });
       say(`${saved} 件放進衣櫃了,照今天的天氣配了一套。`);

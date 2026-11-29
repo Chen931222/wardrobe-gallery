@@ -202,12 +202,13 @@ export function guessWarmth(item) {
   const name = item.name || "";
   switch (item.part) {
     case "wholebody_up":
-      if (/羽絨|大衣|皮衣|騎士|羊毛/.test(name)) return 5;
+      if (/羽絨|大衣|皮衣|騎士|羊毛|厚外套/.test(name)) return 5;   // 厚外套:一次加好幾件時選的(2026-11-29)
       if (/球衣|罩衫|防風|襯衫式/.test(name)) return 2;
       return 3;
     case "upperbody":
       if (/毛衣|針織|毛絨|刷毛|法蘭絨/.test(name)) return 4;
-      if (/帽T|連帽|衛衣|大學T/.test(name)) return 3;
+      if (/帽T|連帽|衛衣|大學T|厚上衣/.test(name)) return 3;   // 厚上衣:一次加好幾件時選的(2026-11-29)。不認單一個「厚」:網購品名「厚磅T恤」是短袖
+      if (/短袖|五分袖|半袖|背心/.test(name)) return 1;   // 「白色短袖襯衫」:有襯衫兩個字也是短袖(2026-11-29 驗收)
       if (/長袖|襯衫/.test(name)) return 2;
       return 1;
     case "lowerbody":

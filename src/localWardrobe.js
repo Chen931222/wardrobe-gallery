@@ -605,8 +605,13 @@ export function guessPart(bitmap) {
  *  實測(2026-11-29,站主 photos/ 110 張用 cutoutWhole 重跑,上衣＋外套 68 張,答案用看的標):60/68 = 88%,全部當短袖是 43%。
  *  門檻是在衣櫃現成的去背圖上挑的(65 件 60 對),沒為這批重調。錯的 8 張:短袖說成長袖 7(背心、袖子貼著身體垂下來的寬版短袖、
  *  去背多留一塊底的),長袖說成短袖 1(西裝外套)。所以一定要讓人看得到、改得了,不能當成事實。
- *  限制:照片都是站主拍的(平放、由上往下、一張一件);厚薄(長袖T／毛衣／羽絨)形狀分不出來。腳本 work/sleeve-guess-2026-11-29/ */
+ *  限制:照片都是站主拍的(平放、由上往下、一張一件);厚薄(長袖T／毛衣／羽絨)形狀分不出來。腳本 work/sleeve-guess-2026-11-29/
+ *  第二條(同日):寬版、落肩的短袖,袖子沒伸出身體多少,最外側那條是身體側邊,一路到下襬,被說成長袖。
+ *  但袖口那裡輪廓會往內縮一階:16%–54% 高之間,相鄰兩列(差 2% 高)寬度掉超過 SLEEVE_STEP 就當短袖。長袖沒有這一階。
+ *  兩批(衣櫃現成去背 65、網站重跑 68)被說成長袖的短袖 11 件救回 3 件;猜成上衣的長袖沒有一件被弄錯。
+ *  門檻是看這兩批挑的,兩批是同一批衣服,不算獨立驗證。背心、針織背心、五分袖還是分不出來(explore.py) */
 export const SLEEVE_LONG = 0.65;
+export const SLEEVE_STEP = 0.055;
 export function sleeveFromMask(on, W, H) {
   let x0 = W, x1 = -1, y0 = H, y1 = -1;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (on(x, y)) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
@@ -615,7 +620,16 @@ export function sleeveFromMask(on, W, H) {
   const strip = Math.max(1, Math.round(bw * 0.1));
   const lowest = (from, to) => { for (let y = y1; y >= y0; y--) for (let x = from; x <= to; x++) if (on(x, y)) return (y - y0) / (bh - 1); return 0; };
   const end = Math.min(lowest(x0, x0 + strip - 1), lowest(x1 - strip + 1, x1));
-  return end >= SLEEVE_LONG ? "long" : "short";
+  if (end < SLEEVE_LONG) return "short";
+  const widthAt = (f) => {
+    const y = y0 + Math.min(bh - 1, Math.round(f * (bh - 1)));
+    let l = -1, r = -1;
+    for (let x = x0; x <= x1; x++) if (on(x, y)) { if (l < 0) l = x; r = x; }
+    return l < 0 ? 0 : (r - l + 1) / bw;
+  };
+  let step = 0;
+  for (let f = 16; f < 54; f += 2) step = Math.max(step, widthAt(f / 100) - widthAt((f + 2) / 100));
+  return step >= SLEEVE_STEP ? "short" : "long";
 }
 export function guessSleeve(bitmap) {
   const W = 64;
