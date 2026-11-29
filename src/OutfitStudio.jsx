@@ -1,5 +1,6 @@
 // [本 fork 新增] 上游 tandpfun/wardrobe 沒有此檔,整份由本 fork 撰寫。
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fullWidth } from "./fullWidth.js";
 import { useIndexIndicator } from "./useIndexIndicator.js";
 import { ArrowCounterClockwise, ArrowsClockwise, CalendarCheck, Export, FloppyDisk, ImageSquare, Lock, LockOpen, MagnifyingGlass, Microphone, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { CitySelect, WeatherCredit } from "./CitySelect.jsx";
@@ -1167,10 +1168,11 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
   })();
 
   // 貼底列上方那一行:今日推薦講聽懂了什麼;指令(復原、換、鎖)沒有天氣,講結果,失敗的原因才看得到
-  const dockStatus = !daily ? ""
+  // 推薦的句子(引擎、指令回覆)是半形標點,畫出來時換全形(2026-11-29,同入口頁;fullWidth.js)
+  const dockStatus = fullWidth(!daily ? ""
     : daily.error ? daily.error
     : daily.weather ? (daily.sticky ? `聽你說的 ${daily.understood}` : daily.understood || "")
-    : [daily.understood, daily.reasons?.[0]].filter(Boolean).join(",");
+    : [daily.understood, daily.reasons?.[0]].filter(Boolean).join("，"));
 
   // 主鈕和「今天穿這套」:桌機照舊分在第一層和第三層;手機搬進貼底的列(下面 studio-dock)
   const recommendButton = (
@@ -1193,9 +1195,9 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
 
   // 推薦的回覆拆兩塊:「聽你說的」(或錯誤)跟著指令框;天氣、理由、「怎麼判斷的」是這套的說明。
   // 手機、平板照舊放同一個框;桌機說明搬到右欄衣架上面(2026-10-20,見上面 stickyRef 的註解)
-  const dailyHead = daily && (daily.error ? <p className="studio-daily-error">{daily.error}</p> : daily.understood ? (
+  const dailyHead = daily && (daily.error ? <p className="studio-daily-error">{fullWidth(daily.error)}</p> : daily.understood ? (
     <p className="studio-daily-understood">
-      {(daily.sticky || !daily.weather) && !daily.did && <span className="studio-daily-label">聽你說的</span>}{daily.understood}
+      {(daily.sticky || !daily.weather) && !daily.did && <span className="studio-daily-label">聽你說的</span>}{fullWidth(daily.understood)}
       {daily.sticky && clearIntentButton}
     </p>
   ) : null);
@@ -1211,19 +1213,19 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       <>
         {daily.weather && (
           <p className="studio-daily-weather">
-            {daily.weather.when && "明天 "}<CitySelect /> {daily.weather.temp}°(體感 {daily.weather.feelsLike}°)· {daily.weather.desc} · 降雨 {daily.weather.rainProb}% <WeatherCredit source={daily.weather.source} />
+            {daily.weather.when && "明天 "}<CitySelect /> {daily.weather.temp}°（體感 {daily.weather.feelsLike}°）· {daily.weather.desc} · 降雨 {daily.weather.rainProb}% <WeatherCredit source={daily.weather.source} />
           </p>
         )}
         {!!main.length && (
           <ul className="studio-daily-reasons">
-            {main.map((reason, index) => <li key={index}>{reason}</li>)}
+            {main.map((reason, index) => <li key={index}>{fullWidth(reason)}</li>)}
           </ul>
         )}
         {!!details.length && (
           <details className="studio-daily-details">
             <summary>怎麼判斷的</summary>
             <ul>
-              {details.map((line, index) => <li key={index}>{line}</li>)}
+              {details.map((line, index) => <li key={index}>{fullWidth(line)}</li>)}
             </ul>
           </details>
         )}
@@ -1516,7 +1518,7 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
             <button type="button" className="studio-save" onClick={saveLook} disabled={!wornItems.length || savedAlready}>
               <FloppyDisk size={15} weight={savedAlready ? "fill" : "regular"} aria-hidden="true" /> {savedAlready ? "已收藏" : "收藏這套"}
             </button>
-            <button type="button" onClick={() => openCard(wearing, { understood: daily?.understood, weather: daily?.weather })} disabled={!wornItems.length} title="做成一張可分享的圖(不上傳)">
+            <button type="button" onClick={() => openCard(wearing, { understood: fullWidth(daily?.understood), weather: daily?.weather })} disabled={!wornItems.length} title="做成一張可分享的圖(不上傳)">
               <Export size={15} weight="regular" aria-hidden="true" /> 匯出這套
             </button>
             {!phone && wearTodayButton}

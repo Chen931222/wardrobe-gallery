@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Silhouette, useMedia } from "./OutfitStudio.jsx";
 import { DOLL, MEASURED_SLOTS, SLOT_STYLE, cachedShape, placeGarment, shapeFromImage } from "./dollLayout.js";
 import { fetchWeather, recommendOutfit } from "./recommend.js";
+import { fullWidth } from "./fullWidth.js";
 import { CitySelect, useCity } from "./CitySelect.jsx";
 import { inAppBrowser, isIos, isStandalone } from "./keepSafe.js";
 import { SiteFooter } from "./SiteFooter.jsx";
@@ -159,9 +160,8 @@ export function Welcome({ demoItems, onAdd, onBack = null, onDemo, onImportFile,
   const look = useMemo(() => {
     if (!weather || !demoItems.length) return null;
     const result = recommendOutfit(demoItems, weather, {});
-    // 引擎的句子是半形標點(全站還沒改),入口這頁都是全形,這裡換掉免得一頁兩種
-    const fullWidth = (text) => text.replace(/,/g, "，").replace(/;/g, "；").replace(/:/g, "：");
-    // raw:引擎原本的句子(半形),帶進搭配頁用,那頁全是半形
+    // 引擎的句子是半形標點,入口這頁都是全形,這裡換掉免得一頁兩種(fullWidth.js,搭配頁也用同一個)
+    // raw:引擎原本的句子,帶進搭配頁;搭配頁畫的時候自己換
     return result.error ? null : { outfit: result.outfit, reasons: (result.reasons || []).slice(0, 3).map(fullWidth), raw: result.reasons || [], details: result.details || [] };
   }, [weather, idsKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   // 天氣抓不到時用的是假天氣(FALLBACK_WEATHER),那時的理由會講出假的體感,不顯示
