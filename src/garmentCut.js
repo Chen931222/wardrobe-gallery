@@ -3,12 +3,34 @@
 // 看的是保暖度(站主的是標的,自己加的是 wishCheck guessWarmth 照品名猜的),名字和標籤寫了短袖、背心先算。
 // 限制:站主「白色圓領寬版素T(GU)」保暖度標 2、名字沒寫短袖,會被算成長袖(資料問題,2026-11-29 記過,沒改)。
 
+/* cut(2026-11-30 本人附 GAP 長袖 Polo 衫截圖:「編輯頁沒辦法改長短袖」):單品頁自己選的長短,存在編輯紀錄(App.jsx EDIT_FIELDS)。
+   沒選(null)就照名字和保暖度猜(下面 topCut／bottomCut 原本那套)。選了就蓋過去:「Polo衫」名字猜是短袖,選長袖就當長袖。
+   推薦看的是保暖度,所以選了也換保暖度(warmthWithCut):短袖 1、長袖 2、厚上衣至少 3(毛衣原本 4 就留 4)、短褲 1、長褲至少 2(本來 1 的給 3) */
+export const CUT_CHOICES = {
+  upperbody: [["short", "短袖"], ["long", "長袖"], ["thick", "厚上衣"]],
+  lowerbody: [["shorts", "短褲"], ["pants", "長褲"]],
+};
+const CUT_WARMTH = { short: 1, long: 2, shorts: 1, pants: 3 };
+/** 這件選的長短,跟分類對得上才算(上衣選了長袖、後來改成下身,就當沒選) */
+export const chosenCut = (item) => ((CUT_CHOICES[item?.part] || []).some(([id]) => id === item.cut) ? item.cut : null);
+/** 推薦用的保暖度:選了長短照選的;沒選照原本(站主標的,或 guess 照品名猜) */
+export function warmthWithCut(item, guess) {
+  const base = item.warmth ?? guess(item);
+  const cut = chosenCut(item);
+  if (!cut) return base;
+  if (cut === "thick") return Math.max(3, base);
+  if (cut === "pants") return base >= 2 ? base : CUT_WARMTH.pants;   // 站主標 2 的薄長褲(麻、垂墜)選長褲不變厚(驗收 2026-11-30)
+  return CUT_WARMTH[cut];
+}
+
 const textOf = (item) => `${item.name || ""} ${(item.tags || []).join(" ")}`.toLowerCase().replace(/shortsleeve/g, "short-sleeve");
 
 /** 上衣:"vest" 背心｜"short" 短袖｜"long" 長袖｜"thick" 厚上衣(帽T、大學T、毛衣,保暖度 3 以上) */
 export function topCut(item) {
   const text = textOf(item);
   const warmth = item.warmth ?? 1;
+  const cut = chosenCut(item);
+  if (cut) return cut === "short" && /背心|tank|sleeveless|無袖/.test(text) ? "vest" : cut;
   if (/背心|tank|sleeveless|無袖/.test(text)) return "vest";
   if (/短袖|五分袖|半袖|short[- ]sleeve/.test(text)) return "short";
   return warmth >= 3 ? "thick" : warmth >= 2 ? "long" : "short";
@@ -16,7 +38,8 @@ export function topCut(item) {
 
 /** 下身:{ short: 短的(保暖度 1,品名有短褲、短裙), skirt: 裙子 } */
 export function bottomCut(item) {
-  return { short: (item.warmth ?? 3) <= 1, skirt: /裙|skirt/.test(textOf(item)) };
+  const cut = chosenCut(item);
+  return { short: cut ? cut === "shorts" : (item.warmth ?? 3) <= 1, skirt: /裙|skirt/.test(textOf(item)) };
 }
 
 /** 衣櫃細分用的那一格。背心併進短袖;裙子不分長短(件數少,分了每格一兩件) */

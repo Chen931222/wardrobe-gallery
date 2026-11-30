@@ -2,6 +2,7 @@
 // 全部在瀏覽器裡算,只看分類、品名和主色,不連任何服務。
 
 import { colorLabel, colorScore, recommendOutfit } from "./recommend.js";
+import { warmthWithCut } from "./garmentCut.js";
 
 /* 同一分類裡再細分的款式。順序有意義:「針織 Polo 衫」算 Polo、「針織背心」算背心。
    兩件都認得出款式、款式又不同,就不算像(白 T 跟白襯衫不是同一件事)。 */
@@ -239,7 +240,7 @@ const CORE = ["upperbody", "lowerbody", "wholebody_up", "shoes"];
  * @returns {{ outfits: Object[], feelsLike: number, partner: string|null, fit: number, total: number } | { error: string }}
  */
 export function wishOutfits(wish, owned, { want = 3, tries = 40 } = {}) {
-  const piece = { ...wish, warmth: wish.warmth ?? guessWarmth(wish) };
+  const piece = { ...wish, warmth: warmthWithCut(wish, guessWarmth) };
   const feelsLike = feelsLikeFor(piece);
   const weather = { feelsLike, rainProb: 0 };
   const locked = ["upperbody", "lowerbody", "wholebody_up", "shoes", "bag", "socks"].includes(piece.part) ? { [piece.part]: piece } : {};

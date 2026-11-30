@@ -28,7 +28,7 @@ import { Wiped } from "./Wiped.jsx";
 import { QuickStart } from "./QuickStart.jsx";
 import { UpdatesSheet } from "./Updates.jsx";
 import { useIndexIndicator } from "./useIndexIndicator.js";
-import { CLOSET_CUTS, closetCut } from "./garmentCut.js";
+import { CLOSET_CUTS, CUT_CHOICES, chosenCut, closetCut, warmthWithCut } from "./garmentCut.js";
 import { hasUnseenUpdates } from "./updates.js";
 import { demoCloset } from "./demoCloset.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
@@ -205,10 +205,12 @@ function readEdits() {
 // note(2026-10-08 本人要的備註欄):自己寫給自己看的,公開的單品頁不顯示。跟其他欄位一樣逐欄記、逐欄同步
 // rainOk(2026-11-03):怕不怕雨,只說「下雨」時 recommend.js 只換 rainOk === false 的。站主的 104 件是離線批次標的;
 // 自己加的衣服沒有這個欄位,在單品頁三選一(不知道／怕雨／不怕雨)。「不知道」= null,跟原本一樣就不記,存出來沒有這個欄位
-const EDIT_FIELDS = ["name", "part", "color", "secondaryColor", "tags", "price", "priceCurrency", "quantity", "brand", "note", "rainOk"];
+// cut(2026-11-30):上衣短袖／長袖／厚上衣、下身短褲／長褲,單品頁自己選的(garmentCut.js)。沒選 = null,照名字猜
+const EDIT_FIELDS = ["name", "part", "color", "secondaryColor", "tags", "price", "priceCurrency", "quantity", "brand", "note", "rainOk", "cut"];
 // 只有這幾類問怕不怕雨:襪子跟著鞋留著,配件不因為雨換(rainOnlySlots 也只看這幾格)
 const RAIN_PARTS = new Set(["upperbody", "lowerbody", "wholebody_up", "shoes", "bag"]);
 const rainOf = (value) => (typeof value === "boolean" ? value : null);
+const cutOf = (value) => (Object.values(CUT_CHOICES).flat().some(([id]) => id === value) ? value : null);
 const qtyOf = (value) => Math.min(99, Math.max(1, Math.floor(Number(value)) || 1));
 const editValue = (item, field) => {
   const value = item?.[field];
@@ -217,6 +219,7 @@ const editValue = (item, field) => {
   if (field === "note") return String(value || "").trim();
   if (field === "quantity") return qtyOf(value);
   if (field === "rainOk") return rainOf(value);
+  if (field === "cut") return cutOf(value);
   return value ?? null;
 };
 
@@ -342,7 +345,13 @@ function readIndexOpen() {
 
 const BRAND_PREFIX = "brand:";
 // 衣櫃細分要保暖度:站主的是標的,自己加的照品名猜(同搭配頁 wearItems)
-const withWarmth = (item) => (item.warmth === undefined ? { ...item, warmth: guessWarmth(item) } : item);
+const withWarmth = (item) => ({ ...item, warmth: warmthWithCut(item, guessWarmth) });
+// 單品頁「照名字猜(長袖)」:拿正在打的品名、分類,不算已經選的長短,照原本那套猜(站主的有標保暖度就用標的)
+const CUT_WORDS = { short: "短袖", long: "長袖", thick: "厚上衣", shorts: "短褲", pants: "長褲", skirt: "裙子" };
+const cutGuessOf = (item, draft) => {
+  const probe = { ...item, name: draft.name, part: draft.part, tags: draft.tags, cut: null };
+  return CUT_WORDS[closetCut({ ...probe, warmth: item.warmth ?? guessWarmth(probe) })] || "";
+};
 const brandFilterOf = (activeType) => (activeType.startsWith(BRAND_PREFIX) ? activeType.slice(BRAND_PREFIX.length) : null);
 const BRANDS_SHOWN = 10;   // 品牌多的話先列件數最多的幾個,其他按「其他 N 個」
 
@@ -653,7 +662,7 @@ function ColorRoleNote({ draft, owned, itemId }) {
   );
 }
 
-function ItemEditor({ draft, setDraft, onPickColor = null, colorStatus = "", canRecolor = false, priceStatus = "", onFetchPrice = null, mergeCandidates = [], onMerge = null, brandOptions = [], owned = [], itemId = null }) {
+function ItemEditor({ draft, setDraft, cutGuess = "", onPickColor = null, colorStatus = "", canRecolor = false, priceStatus = "", onFetchPrice = null, mergeCandidates = [], onMerge = null, brandOptions = [], owned = [], itemId = null }) {
   const [fixingColor, setFixingColor] = useState(false);
   const nameSays = draft.color ? colorLabel(draft.name, draft.color) : "";
 
@@ -682,7 +691,7 @@ function ItemEditor({ draft, setDraft, onPickColor = null, colorStatus = "", can
 
       <label className="field">
         <span>分類</span>
-        <select value={draft.part} onChange={(event) => setDraft((current) => ({ ...current, part: event.target.value }))}>
+        <select value={draft.part} onChange={(event) => setDraft((current) => ({ ...current, part: event.target.value, cut: null }))}>
           {PART_GROUPS.map((group) => (
             <optgroup key={group.id} label={group.label}>
               {group.parts.map((part) => <option value={part} key={part}>{PARTS[part].label}</option>)}
@@ -690,6 +699,23 @@ function ItemEditor({ draft, setDraft, onPickColor = null, colorStatus = "", can
           ))}
         </select>
       </label>
+
+      {/* 長短(2026-11-30 本人附 GAP 長袖 Polo 截圖:「編輯頁沒辦法改長短袖」):上衣短袖／長袖／厚上衣、下身短褲／長褲。
+          「照名字猜」= 不記(null),後面寫現在猜成什麼。選了推薦照它分冷熱,衣櫃的細分、理由句也照它(garmentCut.js) */}
+      {CUT_CHOICES[draft.part] && (
+        <div className="field rain-field cut-field">
+          <span id="cut-label">{draft.part === "upperbody" ? "短袖還是長袖" : /裙|skirt/i.test(`${draft.name} ${(draft.tags || []).join(" ")}`) ? "長裙還是短裙" : "長褲還是短褲"}</span>
+          <div className="rain-row" role="group" aria-labelledby="cut-label">
+            {[[null, `照名字猜${cutGuess ? `（${cutGuess}）` : ""}`], ...CUT_CHOICES[draft.part].map(([id, word]) => [id, /裙|skirt/i.test(`${draft.name} ${(draft.tags || []).join(" ")}`) ? word.replace("褲", "裙") : word])].map(([value, label]) => (
+              <button key={label} type="button" className="quick-color" aria-pressed={(cutOf(draft.cut) || null) === value} onClick={() => setDraft((current) => ({ ...current, cut: value }))}>
+                {label}
+                {(cutOf(draft.cut) || null) === value && <Check size={14} weight="bold" aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+          <small>推薦照這個分冷熱，衣櫃的短袖、長袖、長褲、短褲也照這個分。「照名字猜」看品名，例如寫了「長袖」「毛衣」「短褲」。</small>
+        </div>
+      )}
 
       {/* 怕雨嗎(2026-11-03):自己加的衣服沒標,只說「下雨」時不會換掉它們。不照形狀猜(帆布鞋和慢跑鞋形狀一樣,猜錯比不標更糟),
           自己點。換到襪子、配件這些分類就收起來,值留著不動 */}
@@ -912,7 +938,7 @@ const PART_NAME = { upperbody: "上衣", lowerbody: "下身", wholebody_up: "外
  *  店裡比一下(AddGarment)也用這個:那件還沒存,onOpen、onWearOutfit 給 null,縮圖不能點、沒有「穿上看看」 */
 function WishCheck({ item, owned, onOpen, onWearOutfit, loose = false }) {
   // 只在這件或衣櫃清單真的變了才重算:三套是亂數配的,同步重讀衣櫃就換一組,使用者正要按「穿這套」
-  const keyOf = (piece) => [piece.id, piece.part, piece.name, piece.color, piece.secondaryColor, (piece.tags || []).join(",")].join(":");
+  const keyOf = (piece) => [piece.id, piece.part, piece.name, piece.color, piece.secondaryColor, (piece.tags || []).join(","), piece.cut || ""].join(":");   // cut:單品頁選的長短(2026-11-30)
   const ownedKey = owned.map(keyOf).join("|");   // 名稱、標籤、副色都會影響「很像」和配色,要算進來
   const itemKey = keyOf(item);
   const similar = useMemo(() => findSimilar(item, owned, { loose }), [itemKey, ownedKey, loose]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -985,7 +1011,7 @@ function WishCheck({ item, owned, onOpen, onWearOutfit, loose = false }) {
   );
 }
 
-const DRAFT_FIELDS = ["name", "part", "color", "secondaryColor", "tags", "price", "priceCurrency", "quantity", "brand", "note", "rainOk"];
+const DRAFT_FIELDS = ["name", "part", "color", "secondaryColor", "tags", "price", "priceCurrency", "quantity", "brand", "note", "rainOk", "cut"];
 
 function draftOf(item) {
   return {
@@ -995,6 +1021,7 @@ function draftOf(item) {
     brand: brandOf(item) || "",
     note: item.note || "",
     rainOk: rainOf(item.rainOk),
+    cut: chosenCut(item),   // 跟分類對不上的(別台改了分類)當沒選
   };
 }
 
@@ -1054,6 +1081,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
       brand: canonicalBrand(draft.brand) || "",
       note: (draft.note || "").trim(),
       rainOk: rainOf(draft.rainOk),
+      cut: cutOf(draft.cut),
     }) !== JSON.stringify({
       name: (item.name || "").trim(),
       part: item.part,
@@ -1066,6 +1094,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
       brand: brandOf(item) || "",
       note: (item.note || "").trim(),
       rainOk: rainOf(item.rainOk),
+      cut: cutOf(item.cut),
     });
   }, [draft, item]);
 
@@ -1144,7 +1173,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
     onSave({
       ...item, ...draft, name: draft.name.trim(), tags: draft.tags.map((tag) => tag.trim()).filter(Boolean),
       price, priceCurrency: price ? draft.priceCurrency || "TWD" : null, quantity: qtyOf(draft.quantity), brand,
-      note: (draft.note || "").trim(), rainOk: rainOf(draft.rainOk),
+      note: (draft.note || "").trim(), rainOk: rainOf(draft.rainOk), cut: CUT_CHOICES[draft.part] ? cutOf(draft.cut) : null,
     });
     // 存完就關掉,回到原本那一格(2026-10-06 本人要的;舊版存完停在原地,只在表單裡寫一行「已儲存」)
     onClose();
@@ -1296,6 +1325,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
               )}
             </div>
             <ItemEditor
+              cutGuess={cutGuessOf(item, draft)}
               brandOptions={brandOptions}
               owned={owned || []}
               itemId={item.id}
@@ -1519,11 +1549,12 @@ export function App() {
     () => (closet === "all" ? items : items.filter((item) => Boolean(item.isLocal) === (closet === "mine"))),
     [items, closet],
   );
-  const demoItems = useMemo(() => items.filter((item) => !item.isLocal), [items]);   // 歡迎畫面的示範穿搭用
+  const demoItems = useMemo(() => items.filter((item) => !item.isLocal).map((item) => (item.cut ? { ...item, warmth: warmthWithCut(item, guessWarmth) } : item)), [items]);   // 歡迎畫面的示範穿搭用
   const demoCount = demoItems.length;
 
   // 自己加、按了「已經買了」的衣服沒有保暖度,推薦引擎會整件跳過;從品名補一個。想買的不補,免得被當成已經有的拿去配
-  const wearItems = useMemo(() => closetItems.map((item) => !item.wishlist && item.warmth === undefined ? { ...item, warmth: guessWarmth(item) } : item), [closetItems]);
+  // 保暖度:站主標的、自己加的照品名猜;單品頁選了長短(cut)就照選的(garmentCut warmthWithCut)
+  const wearItems = useMemo(() => closetItems.map((item) => (item.wishlist ? item : { ...item, warmth: warmthWithCut(item, guessWarmth) })), [closetItems]);
   const ownedItems = useMemo(() => wearItems.filter((item) => !item.wishlist), [wearItems]);
   // 還沒買的分兩層(2026-10-08):想買的 = 近期會買;夢想 = 很想要、還沒打算買。兩層都不算進衣櫃、不拿去配
   const unownedCount = closetItems.length - ownedItems.length;
@@ -1674,7 +1705,7 @@ export function App() {
     try {
       const mine = ((await loadLocalItems()) || [])
         .filter((item) => !item.wishlist && !item.trashedAt)
-        .map((item) => (item.warmth === undefined ? { ...item, warmth: guessWarmth(item) } : item));
+        .map((item) => ({ ...item, warmth: warmthWithCut(item, guessWarmth) }));
       // 天氣最多等 4 秒(驗收:天氣卡 12 秒時入口停了快 8 秒,什麼都沒說);等不到就先進衣櫃,講怎麼自己配
       say(`${count} 件代表款放進衣櫃了,正在照今天的天氣配一套…`);
       const weather = await Promise.race([fetchWeather(), new Promise((_, reject) => setTimeout(() => reject(new Error("天氣等太久")), 4000))]);
@@ -1705,7 +1736,7 @@ export function App() {
       mine = ((await loadLocalItems()) || [])
         .map((item) => { const { part, ...patch } = edits[item.id] || {}; return { ...item, ...patch, ...(isPart(part) ? { part } : {}) }; })
         .filter((item) => !item.wishlist && !item.trashedAt)
-        .map((item) => (item.warmth === undefined ? { ...item, warmth: guessWarmth(item) } : item));
+        .map((item) => ({ ...item, warmth: warmthWithCut(item, guessWarmth) }));
     } catch { return false; }
     const has = (part) => mine.some((item) => item.part === part);
     const need = [!has("upperbody") && !has("wholebody_up") && "上衣", !has("lowerbody") && "下身"].filter(Boolean);
