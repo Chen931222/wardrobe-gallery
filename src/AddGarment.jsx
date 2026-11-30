@@ -215,6 +215,7 @@ const NAME_SAYS_CUT = {
   upperbody: /短袖|五分袖|半袖|七分袖|長袖|背心|無袖|毛衣|針織|毛絨|刷毛|法蘭絨|開襟(?!領)|帽T|連帽|衛衣|大學T|厚上衣|short[- ]?sleeve|long[- ]?sleeve|tank|sleeveless/i,
   lowerbody: /短褲|短裙|長褲|長裙|\bshorts\b/i,
 };
+const CUT_PARTS = ["upperbody", "lowerbody"];
 const storeName = (draft) => [draft.name.trim(), `${draft.fit || ""}${draft.kind || ""}`].filter(Boolean).join(" ");
 
 /** 框往外多留 10% 再去背:框得太貼,模型看不到背景,中間色的條紋會被去成半透明、旁邊留一條陰影(審查 F19)。去背完再裁回原本的框。 */
@@ -738,7 +739,9 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
       if (current.preview) URL.revokeObjectURL(current.preview);
       // 品名寫了顏色就跟著換(常用名稱點的、自己打的、商品頁帶來的都一樣,2026-11-30);色票用色票的字(「酒紅」),自選用 colorName
       const name = current.name.trim() ? swapNameColor(current.name, colorKey ? STAND_IN_COLORS[colorKey].label : colorName(hex)) : current.name;
-      return { ...current, blob, preview: URL.createObjectURL(blob), color: hex, secondaryColor: null, filled: false, name };
+      // 名字是點常用名稱來的:顏色字換了還是算點的那一行(不然換色後被退回「照形狀猜」,驗收)
+      const chip = current.chip && current.chip.value === current.name ? { ...current.chip, value: name } : current.chip;
+      return { ...current, blob, preview: URL.createObjectURL(blob), color: hex, secondaryColor: null, filled: false, name, chip };
     });
     closeRecolor();
   };
@@ -844,7 +847,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
               {group.nouns.map((noun) => {
                 const value = `${color}${noun}`;
                 return (
-                  <button key={noun} type="button" aria-pressed={draft.name === value} aria-label={`名稱填「${value}」`} onClick={() => setDraft((current) => ({ ...current, name: value }))}>
+                  <button key={noun} type="button" aria-pressed={draft.name === value} aria-label={`名稱填「${value}」`} onClick={() => setDraft((current) => ({ ...current, name: value, chip: { value, cut: group.cut, part } }))}>
                     {noun}
                   </button>
                 );
@@ -854,6 +857,19 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
         ))}
       </div>
     );
+  };
+
+  // 名字沒寫袖長、褲長時,存之前就講會照形狀當成什麼、是猜的(存檔那段同一套條件)
+  const cutNote = () => {
+    if (!draft || draft.pending || !shapeCut) return null;
+    // 分類跟存檔同一套:選了用選的,沒選先看打的名字、再看形狀;形狀猜的是別的分類就不會存,也不講(驗收:打「牛仔褲」卻說先當短袖)
+    const part = draft.part || partFromName(draft.name.trim()) || shapePart;
+    if (!CUT_PARTS.includes(part) || (draft.part || shapePart) !== part) return null;
+    const name = draft.name.trim() || autoName(draft.color, part, shapeCut);
+    if (NAME_SAYS_CUT[part].test(name) || (draft.chip?.cut && draft.chip.value === name && draft.chip.part === part)) return null;
+    const top = part === "upperbody";
+    const word = top ? (shapeCut === "long" ? "長袖" : "短袖") : (shapeCut === "long" ? "長褲" : "短褲");
+    return <small className="add-hint add-cut-note">名字沒寫{top ? "袖長" : "褲長"}，照照片形狀先當{word}（猜的）。不對的話，存了之後點開那件改。</small>;
   };
 
   const tooSmall = box.w < 0.05 || box.h < 0.05;
@@ -913,14 +929,19 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     const name = typed || autoName(draft.color, draft.part, shapeCut) || (draft.wishlist ? "想買的單品" : "新單品");
     // 名字沒寫袖長、褲長就照形狀猜的存(2026-11-30 本人衣櫃:貼連結的「寬鬆版PK布Polo衫(GAP)」是長袖,名字沒寫,當短袖)。
     // 存成單品頁那個「短袖還是長袖」(cut),點開可以改回「照名字猜」。形狀是照存檔時的分類猜的才用
-    const cut = shapeCut && (draftState.part || shapePart) === draft.part && !NAME_SAYS_CUT[draft.part]?.test(name)
-      ? (draft.part === "lowerbody" ? { short: "shorts", long: "pants" }[shapeCut] : shapeCut) : null;
+    // 2026-11-30 補(本人「修第 1 項」):①在「短袖」那行點了「Polo衫」就是短袖,照點的那一行,不算猜的(舊版會被形狀蓋成長袖);
+    // ②形狀猜的另外標 cutGuessed:衣櫃格子、單品頁都寫「猜的」。形狀猜袖長,短袖有 17% 會說成長袖(29 件錯 5 件),不能存得像是自己選的
+    const cutField = (value) => (draft.part === "lowerbody" ? { short: "shorts", long: "pants" }[value] : value) || null;
+    const cutFree = CUT_PARTS.includes(draft.part) && !NAME_SAYS_CUT[draft.part].test(name);
+    const pickedCut = cutFree && draft.chip?.cut && draft.chip.value === name && draft.chip.part === draft.part ? cutField(draft.chip.cut) : null;
+    const guessedCut = cutFree && !pickedCut && shapeCut && (draftState.part || shapePart) === draft.part ? cutField(shapeCut) : null;
+    const cut = pickedCut || guessedCut;
     // 存不進去要講(2026-10-21 iPad 無痕實測:舊版沒接這個錯,按了「加入衣櫃」什麼都沒發生,表單也不關)
     try {
       await saveLocalItem({
         id: draft.id,
         name,
-        ...(cut ? { cut } : {}),
+        ...(cut ? { cut, cutGuessed: Boolean(guessedCut) } : {}),
         part: draft.part,
         color: draft.color,
         secondaryColor: draft.secondaryColor,
@@ -1441,6 +1462,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
               />
             </label>
             {nameRows()}
+            {cutNote()}
 
             <label className="add-field">
               <span>品牌</span>

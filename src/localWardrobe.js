@@ -269,7 +269,7 @@ export function localFullImage(id) {
   return fullPending.get(id);
 }
 
-export async function saveLocalItem({ id, name, part, color, secondaryColor, tags, blob, wishlist, dream, sourceUrl, price, priceCurrency, brand, partGuessed = false, standIn = false, cut = null }) {
+export async function saveLocalItem({ id, name, part, color, secondaryColor, tags, blob, wishlist, dream, sourceUrl, price, priceCurrency, brand, partGuessed = false, standIn = false, cut = null, cutGuessed = false }) {
   await putRecord({
     id, name, part, color, secondaryColor: secondaryColor || null,
     tags: tags || [], blob, createdAt: new Date().toISOString(),
@@ -284,7 +284,8 @@ export async function saveLocalItem({ id, name, part, color, secondaryColor, tag
     // 代表款(2026-10-29,src/standIns.js):不是自己拍的,是示範衣櫃同一類換色;衣櫃格子標「代表款」,換圖就清掉
     ...(standIn ? { standIn: true } : {}),
     // 長短(2026-11-30):名字沒寫袖長、褲長時照形狀猜的,跟單品頁選的同一個欄位(garmentCut.js chosenCut)
-    ...(cut ? { cut } : {}),
+    // cutGuessed:這個長短是照形狀猜的,不是人選的;格子、單品頁標「猜的」,點開那件存一次就清掉(同 partGuessed)
+    ...(cut ? { cut, ...(cutGuessed ? { cutGuessed: true } : {}) } : {}),
   });
 }
 

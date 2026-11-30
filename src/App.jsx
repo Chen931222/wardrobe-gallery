@@ -316,6 +316,8 @@ function GalleryItem({ item, selected, onOpen, onDelete, favorite = false, picki
         {pickable && <span className="pick-mark" aria-hidden="true">{picked && <Check size={14} weight="bold" />}</span>}
         {qtyOf(item.quantity) > 1 && <span className="qty-badge" aria-hidden="true">×{qtyOf(item.quantity)}</span>}
         {item.partGuessed && !item.wishlist && <span className="guess-badge" aria-hidden="true">分類是猜的</span>}
+        {/* 長短是照形狀猜的(2026-11-30):分類也是猜的就只標分類,點開兩個都看得到 */}
+        {!item.partGuessed && item.cutGuessed && chosenCut(item) && !item.wishlist && <span className="guess-badge" aria-hidden="true">{item.part === "upperbody" ? "袖長" : "褲長"}是猜的</span>}
         {/* 代表款(2026-10-29):不是自己拍的,點開那件按「換圖」換成自己的就消失。跟「分類是猜的」不會同時出現(代表款的分類是點的) */}
         {item.standIn && <span className="guess-badge is-stand-in" aria-hidden="true">代表款</span>}
       </button>
@@ -667,7 +669,7 @@ function ColorRoleNote({ draft, owned, itemId }) {
   );
 }
 
-function ItemEditor({ draft, setDraft, cutGuess = "", onPickColor = null, colorStatus = "", canRecolor = false, priceStatus = "", onFetchPrice = null, mergeCandidates = [], onMerge = null, brandOptions = [], owned = [], itemId = null }) {
+function ItemEditor({ draft, setDraft, cutGuess = "", guessedCut = null, onPickColor = null, colorStatus = "", canRecolor = false, priceStatus = "", onFetchPrice = null, mergeCandidates = [], onMerge = null, brandOptions = [], owned = [], itemId = null }) {
   const [fixingColor, setFixingColor] = useState(false);
   const nameSays = draft.color ? colorLabel(draft.name, draft.color) : "";
 
@@ -718,7 +720,7 @@ function ItemEditor({ draft, setDraft, cutGuess = "", onPickColor = null, colorS
               </button>
             ))}
           </div>
-          <small>推薦照這個分冷熱，衣櫃的短袖、長袖、長褲、短褲也照這個分。「照名字猜」看品名，例如寫了「長袖」「毛衣」「短褲」。</small>
+          <small>{guessedCut && cutOf(draft.cut) === guessedCut ? <b className="cut-guessed">現在亮著的這個是加進來時照照片形狀猜的，不對就改；按儲存後不再標「猜的」。</b> : null}推薦照這個分冷熱，衣櫃的短袖、長袖、長褲、短褲也照這個分。「照名字猜」看品名，例如寫了「長袖」「毛衣」「短褲」。</small>
         </div>
       )}
 
@@ -1331,6 +1333,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
             </div>
             <ItemEditor
               cutGuess={cutGuessOf(item, draft)}
+              guessedCut={item.cutGuessed ? chosenCut(item) : null}
               brandOptions={brandOptions}
               owned={owned || []}
               itemId={item.id}
@@ -1863,9 +1866,11 @@ export function App() {
 
   const saveItem = (updatedItem, { quiet = false } = {}) => {
     // 分類是猜的那件,人改過分類(或存檔時確認過)就不再標(2026-10-21)
-    if (updatedItem.partGuessed && updatedItem.isLocal) {
-      updatedItem = { ...updatedItem, partGuessed: false };
-      updateLocalItem(updatedItem.id, { partGuessed: false }).catch(() => {});
+    // 長短是猜的那件(cutGuessed,2026-11-30)也一樣。兩個一次寫:分兩次寫,後寫的那次帶著舊的另一個標記,會把它蓋回來(驗收)
+    if ((updatedItem.partGuessed || updatedItem.cutGuessed) && updatedItem.isLocal) {
+      const clear = { ...(updatedItem.partGuessed ? { partGuessed: false } : {}), ...(updatedItem.cutGuessed ? { cutGuessed: false } : {}) };
+      updatedItem = { ...updatedItem, ...clear };
+      updateLocalItem(updatedItem.id, clear).catch(() => {});
     }
     setItems((current) => current.map((item) => item.id === updatedItem.id ? updatedItem : item));
     if (!quiet) say(`「${updatedItem.name || "這件"}」存好了。`);   // 單品頁存完就關掉,「存好了」改在上方講

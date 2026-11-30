@@ -3455,6 +3455,8 @@ h1, h2, h3 {
 .rain-field { grid-column: 1 / -1; }   /* 半欄放不下三顆,會折成兩行 */
 .rain-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .rain-field small { display: block; margin-top: 6px; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+.rain-field small .cut-guessed { display: block; font-weight: 400; color: var(--ink); }   /* 長短是猜的(2026-11-30):比說明深一階,自己一行 */
+.add-cut-note { display: block; margin: -6px 0 14px; }
 .note-field { grid-column: 1 / -1; }
 .note-field textarea {
   width: 100%;
