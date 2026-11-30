@@ -204,12 +204,15 @@ export function guessWarmth(item) {
   switch (item.part) {
     case "wholebody_up":
       if (/羽絨|大衣|皮衣|騎士|羊毛|厚外套/.test(name)) return 5;   // 厚外套:一次加好幾件時選的(2026-11-29)
-      if (/球衣|罩衫|防風|襯衫式/.test(name)) return 2;
+      if (/球衣|罩衫|防風|襯衫式|襯衫外套|襯衫夾克|shacket/i.test(name)) return 2;   // 襯衫外套(2026-11-30 本人衣櫃)比一般外套薄
       return 3;
     case "upperbody":
+      // 背心先看(2026-11-30):「針織背心」舊版先中「針織」變 4(冬天等級),衣櫃又算短袖。針織、毛料的背心算 2,其他 1
+      if (/背心|無袖/.test(name)) return /針織|毛/.test(name) ? 2 : 1;
       if (/毛衣|針織|毛絨|刷毛|法蘭絨/.test(name)) return 4;
       if (/帽T|連帽|衛衣|大學T|厚上衣/.test(name)) return 3;   // 厚上衣:一次加好幾件時選的(2026-11-29)。不認單一個「厚」:網購品名「厚磅T恤」是短袖
-      if (/短袖|五分袖|半袖|背心/.test(name)) return 1;   // 「白色短袖襯衫」:有襯衫兩個字也是短袖(2026-11-29 驗收)
+      if (/短袖|五分袖|半袖|背心/.test(name)) return 1;
+      if (/開襟(?!領)/.test(name)) return 4;   // 開襟衫留在上衣的(2026-11-30);「開襟領」是領型,「開襟短袖襯衫」上一行已經是 1   // 「白色短袖襯衫」:有襯衫兩個字也是短袖(2026-11-29 驗收)
       if (/長袖|襯衫/.test(name)) return 2;
       return 1;
     case "lowerbody":

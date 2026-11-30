@@ -10,6 +10,7 @@ import { Check, X } from "@phosphor-icons/react";
 import { useDialog } from "./useDialog.js";
 import { STAND_IN_COLORS, makeStandInBlob } from "./standIns.js";
 import { fullImageOf } from "./useFullImage.js";
+import { swapNameColor } from "./recommend.js";
 
 const normalizeHex = (value) => (/^#[0-9a-f]{6}$/i.test(value || "") ? value.toLowerCase() : null);
 
@@ -113,7 +114,7 @@ export function Recolor({ item, onClose, onApply, inline = false, hint = null })
         <small className="add-hint">
           整件一起換、留住明暗：有印花、撞色的會變成單一顏色，鞋底、扣環也跟著變。
           {hint ?? (item.isLocal ? "換上之後原本的顏色就回不來；要回來得再「換圖」。" : "換上之後可以在單品頁「換回原圖」。")}
-          {item.standIn && item.isLocal ? " 代表款的品名會跟著改成新顏色。" : ""}
+          {item.standIn && item.isLocal ? " 代表款的品名會跟著改成新顏色。" : swapNameColor(item.name, "黃") !== item.name ? " 品名裡寫的顏色會跟著改。" : ""}
         </small>
         {error && <p className="add-field-error" role="alert">{error}</p>}
         <div className="add-actions">

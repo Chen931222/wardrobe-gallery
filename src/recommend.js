@@ -918,8 +918,24 @@ const COLOR_NAME = { navy: "深藍", white: "白", black: "黑", grey: "灰", bl
 export function colorName(hex) {
   if (!/^#?[0-9a-f]{6}$/i.test(hex || "")) return "";
   const hsl = hexToHsl(hex);
+  // 淺灰(2026-11-30 本人衣櫃):#c2c2c2 這種很淡、沒彩度的灰,舊版叫「白色」,淺灰 T 換色後自動取名、理由都講成白。
+  // 只改叫法,COLOR_WORDS 的判斷(「白色的」比對、配色)不動
+  if (hsl.s < 0.12 && hsl.l > 0.7 && hsl.l <= 0.85) return "淺灰色";
   const hit = COLOR_WORDS.find((spec) => spec.test(hsl));
   return hit ? `${COLOR_NAME[hit.key]}色` : "混色";
+}
+
+/** 品名裡的顏色字換成 word(「（棉）白色短袖T恤」→「（棉）淺灰色短袖T恤」)。找顏色字的方法同 colorLabel;沒寫顏色就照原樣。
+ *  2026-11-30 本人衣櫃:單品頁換色只有代表款改名字,換成淺灰的 T 還叫白色,理由句照名字講白色 */
+// 只換後面接「色」的那一段(「白色」「米白色」「深咖啡色」「米色」):沒寫「色」的(「金屬釦」「小白鞋」「黑白條紋」)不碰,寧可不換也不要換錯(驗收 2026-11-30)
+const NAME_COLOR_PHRASE = new RegExp(`[深淺]?(?:${[...COLOR_WORDS.flatMap((spec) => spec.words), "米"].sort((a, b) => b.length - a.length).join("|")})[綠棕灰白藍紅黑紫黃褐]?色`);
+export function swapNameColor(name, word) {
+  const text = String(name || "");
+  if (!word || word === "混色") return text;   // 自選的顏色認不出來(colorName 給混色):名字照舊
+  const hit = text.match(NAME_COLOR_PHRASE);
+  if (!hit) return text;
+  const next = word.endsWith("色") ? word : `${word}色`;
+  return `${text.slice(0, hit.index)}${next}${text.slice(hit.index + hit[0].length)}`;
 }
 
 /** 給人看的顏色名:品名裡寫了顏色就用品名的(「駝色斜紋外套」叫駝色),沒寫才用色碼猜。

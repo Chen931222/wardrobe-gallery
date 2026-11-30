@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowClockwise, ArrowCounterClockwise, Eraser, HandTap, PaintBucket, Plus, SpinnerGap, X } from "@phosphor-icons/react";
 import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessLength, guessPart, guessSleeve, looksTilted, productUrlProblem, refillGaps, rotateBlob, saveLocalItem, shrinkImage, SLEEVE_NOUN, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
-import { fetchBrandProduct, fetchProductPage, parseBrandLink, partFromName, partFromProduct, sameProduct } from "./brandLink.js";
+import { fetchBrandProduct, fetchProductPage, parseBrandLink, partFromName, partFromProduct, sameProduct, tidyProductName } from "./brandLink.js";
 import { findSameStyle, findSimilar, fitChoices, kindChoices, kindLabel } from "./wishCheck.js";
 import { useDialog } from "./useDialog.js";
 import { ScrollRail } from "./ScrollRail.jsx";
@@ -14,8 +14,9 @@ import { CURRENCIES, parsePrice } from "./price.js";
 import { brandInUrl, brandOf, brandSuggestions, canonicalBrand } from "./brands.js";
 import { track } from "./analytics.js";
 import { autoNamedKind } from "./standIns.js";
-import { colorName } from "./recommend.js";
-import { NAME_CHOICES, nameChoices } from "./garmentCut.js";
+import { colorName, swapNameColor } from "./recommend.js";
+import { nameChoices } from "./garmentCut.js";
+import { STAND_IN_COLORS } from "./standIns.js";
 import { Recolor } from "./Recolor.jsx";
 import { BATCH_MAX, BatchAdd } from "./BatchAdd.jsx";
 import { InAppTip } from "./InAppTip.jsx";
@@ -209,6 +210,11 @@ const NAME_NOUN = { lowerbody: "褲子", bag: "包", accessories_up: "配件", c
 const CUT_NOUN = { upperbody: SLEEVE_NOUN, lowerbody: { long: "長褲", short: "短褲" } };
 export const autoName = (color, part, cut = null) => (part ? `${colorName(color) || ""}${CUT_NOUN[part]?.[cut] || NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
 
+// 品名已經講了長短(或厚薄)的字:有這些就照名字,不照形狀(garmentCut.js、wishCheck guessWarmth 認的字)
+const NAME_SAYS_CUT = {
+  upperbody: /短袖|五分袖|半袖|七分袖|長袖|背心|無袖|毛衣|針織|毛絨|刷毛|法蘭絨|開襟(?!領)|帽T|連帽|衛衣|大學T|厚上衣|short[- ]?sleeve|long[- ]?sleeve|tank|sleeveless/i,
+  lowerbody: /短褲|短裙|長褲|長裙|\bshorts\b/i,
+};
 const storeName = (draft) => [draft.name.trim(), `${draft.fit || ""}${draft.kind || ""}`].filter(Boolean).join(" ");
 
 /** 框往外多留 10% 再去背:框得太貼,模型看不到背景,中間色的條紋會被去成半透明、旁邊留一條陰影(審查 F19)。去背完再裁回原本的框。 */
@@ -393,8 +399,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     // 品牌:商品頁寫的優先,統一寫法(adidas → Adidas);沒寫就用網域猜的。舊版直接塞網域「beams.co.jp」
     const brand = canonicalBrand(page.brand) || parsedLink.brand || "";
     // 品名:分享文字裡的優先;商品頁讀到的補上品牌(品名裡已經有就不重複)
-    const pageName = page.name && brand && !page.name.toLowerCase().includes(brand.toLowerCase()) ? `${page.name}(${brand})` : page.name;
-    const name = parsedLink.name || pageName || "";
+    const name = tidyProductName(parsedLink.name || page.name || "");   // 品牌在品牌欄,不再接在品名後面(2026-11-30)
     // 品名猜不出分類就看網址(LONGINES 的品名沒有「錶」,網址是 /p/watch-longines-…)
     const slug = decodeURIComponent(new URL(parsedLink.url).pathname).replace(/[-_/.]+/g, " ");
     return { ...parsedLink, brand, name, images: page.images, part: partFromName(name) || partFromName(slug) || null, price: page.price || null };
@@ -412,7 +417,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     if (chosen?.lookup) {
       fetchBrandProduct(chosen.lookup).then((product) => {
         if (!product) return;
-        const name = `${product.name}(${chosen.brand})`;
+        const name = tidyProductName(product.name);   // 品牌在品牌欄(chosen.brand),不再接在品名後面(2026-11-30)
         const part = partFromProduct(product.name, product.categories);
         setLink((current) => (current?.url === chosen.url ? { ...current, name, part, price: product.price || current.price || null } : current));
         setDraft((current) => {
@@ -724,17 +729,15 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
   const closeRecolor = () => {
     setRecoloring((current) => { if (current) URL.revokeObjectURL(current.url); return null; });
   };
-  const choiceNouns = useMemo(() => Object.values(NAME_CHOICES).flat().flatMap((group) => group.nouns), []);
-  const applyRecolor = async (blob, hex) => {
+  const applyRecolor = async (blob, hex, colorKey) => {
     const source = recoloring?.source;
     recolorRef.current = { source, shown: blob };
     cutRef.current = null;
     setDraft((current) => {
       if (!current) return current;
       if (current.preview) URL.revokeObjectURL(current.preview);
-      const before = colorName(current.color) || "";
-      const rest = before && current.name.startsWith(before) ? current.name.slice(before.length) : null;
-      const name = rest && choiceNouns.includes(rest) ? `${colorName(hex) || ""}${rest}` : current.name;
+      // 品名寫了顏色就跟著換(常用名稱點的、自己打的、商品頁帶來的都一樣,2026-11-30);色票用色票的字(「酒紅」),自選用 colorName
+      const name = current.name.trim() ? swapNameColor(current.name, colorKey ? STAND_IN_COLORS[colorKey].label : colorName(hex)) : current.name;
       return { ...current, blob, preview: URL.createObjectURL(blob), color: hex, secondaryColor: null, filled: false, name };
     });
     closeRecolor();
@@ -908,11 +911,16 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
       partGuessed = true;
     }
     const name = typed || autoName(draft.color, draft.part, shapeCut) || (draft.wishlist ? "想買的單品" : "新單品");
+    // 名字沒寫袖長、褲長就照形狀猜的存(2026-11-30 本人衣櫃:貼連結的「寬鬆版PK布Polo衫(GAP)」是長袖,名字沒寫,當短袖)。
+    // 存成單品頁那個「短袖還是長袖」(cut),點開可以改回「照名字猜」。形狀是照存檔時的分類猜的才用
+    const cut = shapeCut && (draftState.part || shapePart) === draft.part && !NAME_SAYS_CUT[draft.part]?.test(name)
+      ? (draft.part === "lowerbody" ? { short: "shorts", long: "pants" }[shapeCut] : shapeCut) : null;
     // 存不進去要講(2026-10-21 iPad 無痕實測:舊版沒接這個錯,按了「加入衣櫃」什麼都沒發生,表單也不關)
     try {
       await saveLocalItem({
         id: draft.id,
         name,
+        ...(cut ? { cut } : {}),
         part: draft.part,
         color: draft.color,
         secondaryColor: draft.secondaryColor,

@@ -12,7 +12,7 @@ import { Recolor } from "./Recolor.jsx";
 import { CAN_ADD, CAN_EDIT, canEditItem } from "./ownerMode.js";
 import { hasLocalChanges, lastSyncError, noteDeliberateDelete, scheduleSync, syncCode, syncNotice, syncNow } from "./sync.js";
 import { findSameStyle, findSimilar, fitOf, guessWarmth, kindLabel, wishOutfits } from "./wishCheck.js";
-import { colorLabel, colorName, colorRole, colorScore, fetchWeather, isNeutral, readWearLog, recommendOutfit } from "./recommend.js";
+import { colorLabel, colorName, colorRole, colorScore, fetchWeather, isNeutral, readWearLog, recommendOutfit, swapNameColor } from "./recommend.js";
 import { Feedback } from "./Feedback.jsx";
 import { LogoHome } from "./Brand.jsx";
 import { track } from "./analytics.js";
@@ -287,6 +287,10 @@ function persistDeletedItem(id) {
 function GalleryItem({ item, selected, onOpen, onDelete, favorite = false, picking = false, picked = false, onPick = null }) {
   const type = TYPE_MAP[item.part]?.singular || "衣物";
   const label = item.name || type;
+  const brand = brandOf(item);
+  // 品名已經寫了品牌就不重複;英文牌子要整個字對上(GU 不能因為「regular」算寫過了,驗收 2026-11-30)
+  const brandInLabel = brand && (/^[a-z0-9 .'&-]+$/i.test(brand) ? new RegExp(`(^|[^a-z])${brand.toLowerCase().replace(/[^a-z0-9]/g, (c) => `\\${c}`)}([^a-z]|$)`).test(label.toLowerCase()) : label.includes(brand));
+  const shownBrand = brand && !brandInLabel ? brand : "";
   const pickable = picking && onPick && canEditItem(item);
 
   return (
@@ -317,7 +321,8 @@ function GalleryItem({ item, selected, onOpen, onDelete, favorite = false, picki
       </button>
       {/* 品名一行:只靠圖分不出「灰褐運動長褲」和「灰色打褶西裝褲」(2026-07 本人回報)。按鈕的 aria-label 已經念過品名 */}
       <span className="gallery-name" aria-hidden="true" title={label}>{label}</span>
-      {Boolean(item.price) && <span className="gallery-price">{formatPrice(item.price, item.priceCurrency)}</span>}
+      {/* 品牌(2026-11-30 本人衣櫃:GU、UNIQLO 各一件「白色短袖T恤」,只好自己在名字加「（棉）」「Dry」分):品名沒寫才補在價錢那行 */}
+      {(Boolean(item.price) || shownBrand) && <span className="gallery-price">{[shownBrand, item.price ? formatPrice(item.price, item.priceCurrency) : ""].filter(Boolean).join(" · ")}</span>}
       {canEditItem(item) && !pickable && (
         <button
           className="gallery-delete"
@@ -2106,18 +2111,20 @@ export function App() {
   const [recolorItem, setRecolorItem] = useState(null);
   const recolorImage = async (item, blob, hex, colorKey) => {
     let name = item.name;
+    // 品名寫了顏色就跟著換(2026-11-30 本人衣櫃:換成淺灰的 T 還叫「白色短袖T恤」,理由句講白色)。代表款照舊用代表款的取名
+    const swapped = swapNameColor(item.name, colorKey ? STAND_IN_COLORS[colorKey].label : colorName(hex));
     if (item.isLocal) {
       const fix = { color: hex, secondaryColor: null };
-      if (item.standIn) {
-        const kind = autoNamedKind(item.name);
-        if (kind) { name = colorKey ? standInName(kind, colorKey) : kind.noun; fix.name = name; }
-      }
+      const kind = item.standIn ? autoNamedKind(item.name) : null;
+      if (kind) { name = colorKey ? standInName(kind, colorKey) : kind.noun; fix.name = name; }
+      else if (swapped !== item.name) { name = swapped; fix.name = name; }
       dropPersistedFields(item.id, ["color", "secondaryColor"]);
       await updateLocalItem(item.id, { blob, ...fix });
     } else {
       await putLocalRecord({ id: `override-${item.id}`, overrideFor: item.id, blob, createdAt: new Date().toISOString() });
       const original = (servedRef.current || []).find((served) => served.id === item.id);
-      persistEdit({ ...item, color: hex, secondaryColor: null }, original);
+      name = swapped;
+      persistEdit({ ...item, name, color: hex, secondaryColor: null }, original);
     }
     track("換色", { 代表款: item.standIn ? "是" : "否", 自己加的: item.isLocal ? "是" : "否", 色票: colorKey || "自選" });
     setRecolorItem(null);

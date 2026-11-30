@@ -143,9 +143,11 @@ const PART_WORDS = [
   ["necklace", /項鍊|項链|墜飾|\b(necklaces?|pendants?)\b/i],
   ["ring", /戒指|指環|\brings?\b/i],
   ["accessories_up", /耳環|帽子|棒球帽|毛帽|圍巾|\b(earrings?|caps?|hats?|beanies?|scarf|scarves)\b/i],
-  ["wholebody_up", /外套|夾克|大衣|風衣|背心外套|羽絨|教練|西裝|\b(jackets?|coats?|blazers?|parkas?|windbreakers?|cardigans?)\b/i],
+  // 開襟衫、拉鍊連帽(2026-11-30 本人衣櫃:站主那批 4 件被改成外套)。「開襟毛衣」「拉鍊連帽上衣」跟「毛衣」「上衣」同一個位置結束,
+  // 這一行排在上衣前面,同位置算外套;「拉鍊口袋短袖上衣」「半拉鍊翻領毛衣」的上衣、毛衣在後面,照舊算上衣
+  ["wholebody_up", /外套|夾克|大衣|風衣|背心外套|羽絨|教練|西裝|開襟(?:毛衣|針織衫|衫)|(?<!半)拉鍊連帽(?:上衣|帽T|衛衣)?|(?<!半)拉鍊帽T|\b(jackets?|coats?|blazers?|parkas?|windbreakers?|cardigans?)\b/i],
   ["lowerbody", /褲|裙|\b(pants|trousers|jeans|shorts|skirts?|chinos|joggers?|leggings)\b/i],
-  ["upperbody", /T恤|襯衫|上衣|針織|毛衣|衛衣|帽T|POLO|Polo|背心|連帽|\b(t-?shirts?|tees?|shirts?|polos?|sweaters?|hoodies?|sweatshirts?|tops?|tanks?|knit)\b/i],
+  ["upperbody", /T恤|襯衫|上衣|針織|毛衣|衛衣|帽T|大學T|POLO|Polo|背心|連帽|\b(t-?shirts?|tees?|shirts?|polos?|sweaters?|hoodies?|sweatshirts?|tops?|tanks?|knit)\b/i],
 ];
 
 export function partFromName(name) {
@@ -158,6 +160,19 @@ export function partFromName(name) {
     }
   }
   return best;
+}
+
+/** 貼連結帶進來的品名清一下(2026-11-30 本人衣櫃:「男裝 純棉長袖POLO衫-米白色(GAP)」跟拍照加的「深藍色帽T」寫法對不起來):
+ *  開頭的「男裝」「女裝」「男女適穿」拿掉;結尾「-米白色」的顏色搬到前面;「(短袖)」搬到前面(「圓領T恤(短袖)」→「短袖圓領T恤」)。
+ *  品牌不再接在品名後面括號(品牌欄已經有)。其他字照官方的,不改 */
+export function tidyProductName(name) {
+  let text = String(name || "").replace(/\s+/g, " ").trim();
+  text = text.replace(/^(?:(?:男裝|女裝|童裝|嬰幼兒|男童|女童|男女適穿|中性)\s*[/／]?\s*)+/, "");
+  const tail = text.match(/\s*[-－–]\s*([^\s\-－–()（）]{1,6}色)\s*$/);
+  if (tail) text = text.slice(0, tail.index).trim();
+  const sleeve = text.match(/\s*[（(](短袖|長袖|五分袖|七分袖|無袖)[)）]/);
+  if (sleeve) text = text.replace(sleeve[0], "").trim();
+  return `${tail ? tail[1] : ""}${sleeve && !text.includes(sleeve[1]) ? sleeve[1] : ""}${text}`.trim();
 }
 
 /** 品名優先;品名猜不出來才看品牌給的分類標籤(成套家居服的標籤裡常同時有「褲」)。 */
