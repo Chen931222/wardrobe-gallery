@@ -1,7 +1,7 @@
 // [本 fork 新增] 上游 tandpfun/wardrobe 沒有此檔,整份由本 fork 撰寫。
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Eraser, HandTap, Plus, SpinnerGap, X } from "@phosphor-icons/react";
-import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessPart, guessSleeve, looksTilted, productUrlProblem, refillGaps, saveLocalItem, shrinkImage, SLEEVE_NOUN, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
+import { ArrowClockwise, ArrowCounterClockwise, Eraser, HandTap, PaintBucket, Plus, SpinnerGap, X } from "@phosphor-icons/react";
+import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessLength, guessPart, guessSleeve, looksTilted, productUrlProblem, refillGaps, rotateBlob, saveLocalItem, shrinkImage, SLEEVE_NOUN, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
 import { fetchBrandProduct, fetchProductPage, parseBrandLink, partFromName, partFromProduct, sameProduct } from "./brandLink.js";
 import { findSameStyle, findSimilar, fitChoices, kindChoices, kindLabel } from "./wishCheck.js";
@@ -15,6 +15,8 @@ import { brandInUrl, brandOf, brandSuggestions, canonicalBrand } from "./brands.
 import { track } from "./analytics.js";
 import { autoNamedKind } from "./standIns.js";
 import { colorName } from "./recommend.js";
+import { NAME_CHOICES, nameChoices } from "./garmentCut.js";
+import { Recolor } from "./Recolor.jsx";
 import { BATCH_MAX, BatchAdd } from "./BatchAdd.jsx";
 import { InAppTip } from "./InAppTip.jsx";
 
@@ -202,8 +204,10 @@ const STORE_PARTS = ["upperbody", "wholebody_up", "lowerbody", "shoes", "bag"];
    「灰色上衣」「黑色褲子」。不上傳照片、不另外下載模型;品牌從照片認不出來,只有貼連結才有。
    「下身」當名字不像話,叫褲子(站主 104 件的下身大多是褲子;裙子猜錯了自己改) */
 const NAME_NOUN = { lowerbody: "褲子", bag: "包", accessories_up: "配件", carry: "小物" };
-/* sleeve(2026-11-29):上衣照形狀猜的 "long"／"short",名字寫成「灰色長袖上衣」,推薦才分得出冷熱(localWardrobe guessSleeve) */
-export const autoName = (color, part, sleeve = null) => (part ? `${colorName(color) || ""}${(part === "upperbody" && SLEEVE_NOUN[sleeve]) || NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
+/* cut:照形狀猜的 "long"／"short"。上衣寫成「灰色長袖上衣」(2026-11-29,guessSleeve),下身寫成「黑色短褲」(2026-11-30,guessLength;
+   以前單張新增的下身一律叫「褲子」,推薦當長褲)。推薦看品名分冷熱 */
+const CUT_NOUN = { upperbody: SLEEVE_NOUN, lowerbody: { long: "長褲", short: "短褲" } };
+export const autoName = (color, part, cut = null) => (part ? `${colorName(color) || ""}${CUT_NOUN[part]?.[cut] || NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
 
 const storeName = (draft) => [draft.name.trim(), `${draft.fit || ""}${draft.kind || ""}`].filter(Boolean).join(" ");
 
@@ -276,6 +280,9 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     runRef.current += 1;
     clearTimeout(watchdogRef.current);
     cutRef.current = null;
+    turnRef.current = { base: null, angle: 0, shown: null };
+    recolorRef.current = { source: null, shown: null };
+    setRecoloring((current) => { if (current) URL.revokeObjectURL(current.url); return null; });
     if (draft?.preview) URL.revokeObjectURL(draft.preview);
     if (source?.url) URL.revokeObjectURL(source.url);
     setDraft(null);
@@ -356,7 +363,10 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     setStage(source ? "crop" : link?.images.length ? "pick" : "source");
   };
   const showing = stage !== "idle";
-  useDialog(dialogRef, stage === "working" ? cancelWork : requestClose, { active: showing, watch: stage });
+  // 換色面板開著(畫在這個對話框裡面)時按 Esc 只關換色,不問要不要放棄這件(驗收 2026-11-30)
+  const [recoloring, setRecoloring] = useState(null);   // { url, source, item }:換色面板開著
+  const dropRecolor = () => setRecoloring((current) => { if (current) URL.revokeObjectURL(current.url); return null; });
+  useDialog(dialogRef, recoloring ? dropRecolor : stage === "working" ? cancelWork : requestClose, { active: showing, watch: stage });
 
   const linkProblem = productUrlProblem(linkText);
   const parsedLink = linkText.trim() && !linkProblem ? parseBrandLink(linkText) : null;
@@ -559,7 +569,8 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     setRefilling(true);
     setError("");
     try {
-      const { blob, color, secondaryColor } = await finishCutout(saved, strong);
+      const { blob: fresh, color, secondaryColor } = await finishCutout(saved, strong);
+      const blob = await keepTurn(fresh, draft.blob);
       if (run !== runRef.current) return;
       setDraft((current) => {
         if (!current) return current;
@@ -587,6 +598,78 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     </div>
   );
 
+  /* 轉照片(2026-11-30 本人「可以加入反轉照片的功能」,附橫放的褲子截圖:以前只能重拍)。
+     每次都從沒轉過的那張(base)轉,轉幾次都只重取樣一次。「補滿」「點一下修」是拿模型那份重做,做完照轉過的角度再轉一次(keepTurn);
+     擦掉是在轉過的圖上擦,擦完那張就是新的 base。shown 對不上(別的路徑換了圖)就從現在這張重新算。
+     放歪了(tilt)時一次轉到直立:左右各轉多少度照主軸算(localWardrobe tiltFromMask turn);沒歪就是 90 度 */
+  const turnRef = useRef({ base: null, angle: 0, shown: null });
+  const keepTurn = async (fresh, shownNow) => {
+    const turn = turnRef.current;
+    if (!turn.angle || turn.shown !== shownNow) { turnRef.current = { base: fresh, angle: 0, shown: fresh }; return fresh; }
+    const blob = await rotateBlob(fresh, turn.angle);
+    turnRef.current = { base: fresh, angle: turn.angle, shown: blob };
+    return blob;
+  };
+  // delta:轉幾度(正的順時針)。"straight" = 放歪了按「轉直」:往右、往左轉到直立兩個都試,
+  // 挑褲管朝下的那個(驗收 2026-11-30:橫放的長褲只照角度往右轉,褲管朝上,形狀猜成「短袖上衣」,名字跟常用名稱全錯)。
+  // 兩個都不像下身(上衣、外套)就往右;選了上衣、外套也往右,不挑褲子的方向
+  const rotate = async (delta) => {
+    const now = draft?.blob;
+    if (!now || refilling) return;
+    const run = runRef.current;
+    const turn = turnRef.current.shown === now ? turnRef.current : { base: now, angle: 0, shown: now };
+    setRefilling(true);
+    setError("");
+    try {
+      let angle, blob;
+      if (delta === "straight" && tilt?.turn) {
+        const tries = [];
+        for (const step of [tilt.turn.right, tilt.turn.left]) {
+          const out = await rotateBlob(turn.base, turn.angle + step);
+          let part = null, bitmap = null;
+          try { bitmap = await createImageBitmap(out); part = guessPart(bitmap); } catch { /* 讀不到就不挑 */ } finally { bitmap?.close?.(); }
+          tries.push({ angle: turn.angle + step, blob: out, part });
+        }
+        const legsDown = tries.filter((option) => option.part === "lowerbody");
+        const pick = legsDown.length === 1 && (!draft.part || draft.part === "lowerbody") ? legsDown[0] : tries[0];
+        ({ angle, blob } = pick);
+      } else {
+        angle = turn.angle + (Number(delta) || 0);
+        blob = await rotateBlob(turn.base, angle);
+      }
+      if (run !== runRef.current) return;
+      turnRef.current = { base: turn.base, angle, shown: blob };
+      setDraft((current) => {
+        if (!current) return current;
+        if (current.preview) URL.revokeObjectURL(current.preview);
+        return { ...current, blob, preview: URL.createObjectURL(blob) };
+      });
+    } catch (cause) {
+      console.error(cause);
+      if (run === runRef.current) setError(`沒有轉成功:${cause?.message || cause}`);
+    } finally {
+      setRefilling(false);
+    }
+  };
+  const rotateButtons = () => draft?.blob && !draft.pending && (
+    <div className="add-fill add-rotate">
+      <div className="add-rotate-buttons">
+        {tilt?.turn && (
+          <button type="button" className="add-fill-button add-straighten" onClick={() => rotate("straight")} disabled={refilling}>
+            轉直
+          </button>
+        )}
+        <button type="button" className="add-fill-button" onClick={() => rotate(-90)} disabled={refilling}>
+          <ArrowCounterClockwise size={15} aria-hidden="true" /> 向左轉
+        </button>
+        <button type="button" className="add-fill-button" onClick={() => rotate(90)} disabled={refilling}>
+          <ArrowClockwise size={15} aria-hidden="true" /> 向右轉
+        </button>
+      </div>
+      <small className="add-hint">{tilt?.turn ? "放歪了按「轉直」。" : ""}領口、褲頭朝上；上下反了，同一邊再按兩下。</small>
+    </div>
+  );
+
   /* 點一下修正(2026-10-27,換成 MagicTouch 之後):漏掉的加進來、多的拿掉(CutoutPicker.jsx)。
      改的是模型那份結果(cutRef 的 raw),所以改完照樣走補洞、裁框、抓顏色,「補滿」也還能按。擦過的圖不是模型那份了,不給點選 */
   const [picking, setPicking] = useState(false);
@@ -600,7 +683,8 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     setError("");
     try {
       const next = { ...saved, raw, strokes };
-      const { blob, color, secondaryColor } = await finishCutout(next, false);
+      const { blob: fresh, color, secondaryColor } = await finishCutout(next, false);
+      const blob = await keepTurn(fresh, draft.blob);
       if (run !== runRef.current) return;
       cutRef.current = next;   // 成功了才換;失敗的話照舊是上一份
       setDraft((current) => {
@@ -621,6 +705,46 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
         <HandTap size={15} aria-hidden="true" /> 少了一塊、多了一塊?點一下修
       </button>
       <small className="add-hint">成雙的鞋只留下一隻、床單沙發被留下來的時候用。</small>
+    </div>
+  );
+
+  /* 換色(2026-11-30 本人附 UNIQLO 商品頁截圖:「網站本身只有這個顏色,但是我想改色」)。衣櫃裡每件本來就能換色(單品頁圖上的「換色」,
+     Recolor.jsx,2026-10-30),這裡是存之前就換:商品圖只有官方那個顏色,自己買的是另一色。
+     換色是照這張圖重畫:連換幾次都從第一次換之前那張換(recolorRef.source),深色換回淺色明暗才不會糊掉。
+     換過色就不是模型那份了,「補滿」「點一下修」會把顏色蓋回去,所以收掉(cutRef 清掉,同擦掉);要修先修再換。
+     品名是常用名稱點出來的(「卡其色短袖T恤」)就跟著換顏色字;自己打的不動。色碼換成點的那個,副色清掉 */
+  const recolorRef = useRef({ source: null, shown: null });
+  const openRecolor = () => {
+    if (!draft?.blob || refilling) return;
+    const source = recolorRef.current.shown === draft.blob ? recolorRef.current.source : draft.blob;
+    const url = URL.createObjectURL(source);
+    setError("");
+    setRecoloring({ url, source, item: { image: url, name: draft.name.trim() || autoName(draft.color, draft.part || shapePart, shapeCut) || "這件", color: draft.color } });
+  };
+  const closeRecolor = () => {
+    setRecoloring((current) => { if (current) URL.revokeObjectURL(current.url); return null; });
+  };
+  const choiceNouns = useMemo(() => Object.values(NAME_CHOICES).flat().flatMap((group) => group.nouns), []);
+  const applyRecolor = async (blob, hex) => {
+    const source = recoloring?.source;
+    recolorRef.current = { source, shown: blob };
+    cutRef.current = null;
+    setDraft((current) => {
+      if (!current) return current;
+      if (current.preview) URL.revokeObjectURL(current.preview);
+      const before = colorName(current.color) || "";
+      const rest = before && current.name.startsWith(before) ? current.name.slice(before.length) : null;
+      const name = rest && choiceNouns.includes(rest) ? `${colorName(hex) || ""}${rest}` : current.name;
+      return { ...current, blob, preview: URL.createObjectURL(blob), color: hex, secondaryColor: null, filled: false, name };
+    });
+    closeRecolor();
+  };
+  const recolorButton = () => draft?.blob && !draft.pending && (
+    <div className="add-fill add-erase">
+      <button type="button" className="add-fill-button" onClick={openRecolor} disabled={refilling}>
+        <PaintBucket size={15} aria-hidden="true" /> 不是這個顏色？換色
+      </button>
+      <small className="add-hint">商品圖只有一個顏色、你買的是另一色時用。{cutRef.current ? "換過色就不能「補滿」「點一下修」，要修先修。" : ""}</small>
     </div>
   );
 
@@ -678,10 +802,12 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
   // 照片放歪了(2026-11-02 本人):去背好就看一次,上衣、外套、下身斜了 25° 以上才講。分類還沒選就照形狀猜那一類來判
   const [tilt, setTilt] = useState(null);
   const [shapePart, setShapePart] = useState(null);   // 沒選分類時,照去背形狀猜的(名稱預填用)
-  const [shapeSleeve, setShapeSleeve] = useState(null);   // 上衣照形狀猜的短袖／長袖(名稱預填用);放歪的不猜。店裡比一下(store)不走這裡,存成「X色上衣」
+  // 照形狀猜的長短(名稱預填、常用名稱排序用):上衣短袖／長袖(guessSleeve),下身短褲／長褲(guessLength,2026-11-30)。
+  // 放歪的不猜;店裡比一下(store)不走這裡,存成「X色上衣」
+  const [shapeCut, setShapeCut] = useState(null);
   useEffect(() => {
     setTilt(null);
-    setShapeSleeve(null);
+    setShapeCut(null);
     if (!draft?.blob || store) return undefined;
     let alive = true;
     (async () => {
@@ -692,11 +818,40 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
         if (alive && !draft.part) setShapePart(part);
         const result = TILT_PARTS.includes(part) ? looksTilted(bitmap) : null;
         if (alive && result?.tilted) setTilt(result);
-        if (alive && part === "upperbody" && !result?.tilted) setShapeSleeve(guessSleeve(bitmap));
+        if (alive && part === "upperbody" && !result?.tilted) setShapeCut(guessSleeve(bitmap));
+        if (alive && part === "lowerbody" && !result?.tilted) setShapeCut(guessLength(bitmap));
       } catch { /* 讀不到就不講 */ } finally { bitmap?.close?.(); }
     })();
     return () => { alive = false; };
   }, [draft?.blob, draft?.part, store]);
+
+  /* 常用名稱(2026-11-30 本人「加入常用的命名服裝名稱,選擇會根據短褲袖列出」):點一個,名稱變成「顏色＋那個字」。
+     上衣、下身照形狀猜的長短排第一行,標「看形狀猜的」;選了分類就照選的。字都對過推薦認得的冷熱(garmentCut.js NAME_CHOICES) */
+  const nameRows = () => {
+    const part = draft?.part || shapePart;
+    const groups = draft && !draft.pending ? nameChoices(part, shapeCut) : [];
+    if (!groups.length) return null;
+    const color = colorName(draft.color) || "";
+    return (
+      <div className="add-name-choices" role="group" aria-label="常用名稱，點一下填進去">
+        {groups.map((group) => (
+          <div key={group.label || part} className="add-name-row">
+            {group.label && <span className="add-name-group">{group.label}{group.cut && group.cut === shapeCut ? <small>看形狀猜的</small> : null}</span>}
+            <span className="add-name-items">
+              {group.nouns.map((noun) => {
+                const value = `${color}${noun}`;
+                return (
+                  <button key={noun} type="button" aria-pressed={draft.name === value} aria-label={`名稱填「${value}」`} onClick={() => setDraft((current) => ({ ...current, name: value }))}>
+                    {noun}
+                  </button>
+                );
+              })}
+            </span>
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const tooSmall = box.w < 0.05 || box.h < 0.05;
   const urlError = draft ? productUrlProblem(draft.sourceUrl) : "";
@@ -752,7 +907,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
       draft.part = guessed || "upperbody";
       partGuessed = true;
     }
-    const name = typed || autoName(draft.color, draft.part, shapeSleeve) || (draft.wishlist ? "想買的單品" : "新單品");
+    const name = typed || autoName(draft.color, draft.part, shapeCut) || (draft.wishlist ? "想買的單品" : "新單品");
     // 存不進去要講(2026-10-21 iPad 無痕實測:舊版沒接這個錯,按了「加入衣櫃」什麼都沒發生,表單也不關)
     try {
       await saveLocalItem({
@@ -1188,7 +1343,9 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
         <div className="add-overlay" role="dialog" aria-modal="true" aria-label="確認新增的衣物" ref={dialogRef}>
           <div className="add-panel add-panel-review">
             {closeButton()}
-            {erasing && draft.blob ? (
+            {recoloring && draft.blob ? (
+              <Recolor inline item={recoloring.item} onClose={closeRecolor} onApply={applyRecolor} hint="換上之後要回原本的顏色，得重新選照片或貼連結。" />
+            ) : erasing && draft.blob ? (
               <CutoutEraser src={draft.preview} onDone={applyErase} onCancel={() => setErasing(false)} />
             ) : picking && draft.blob && cutRef.current ? (
               <CutoutPicker input={cutRef.current.input} cut={cutRef.current.raw} strokes={cutRef.current.strokes} onDone={applyPick} onCancel={() => setPicking(false)} />
@@ -1201,12 +1358,14 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
                 </p>
               )}
             </div>
+            {rotateButtons()}
+            {recolorButton()}
             {fillToggle()}
             {pickButton()}
             {eraseButton()}
             {tilt && draft.blob && (
               <p className="add-tilt" role="status">
-                <b>照片好像放歪了</b>(斜了約 {tilt.degrees}°)。歪著存,人台上也會斜,分類也常猜錯:橫放的褲子會被當成上衣。直直平放、領口或褲頭朝上再拍一張。
+                <b>照片好像放歪了</b>（斜了約 {tilt.degrees}°）。歪著存，人台上也會斜，分類也常猜錯：橫放的褲子會被當成上衣。按上面的「轉直」，或直直平放再拍一張。
                 {ownPhoto && <>{" "}<button type="button" className="add-text-button" onClick={retake}>重拍一張</button></>}
               </p>
             )}
@@ -1270,9 +1429,10 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
               <input
                 value={draft.name}
                 onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
-                placeholder={autoName(draft.color, draft.part || shapePart, shapeSleeve) ? `沒填就叫「${autoName(draft.color, draft.part || shapePart, shapeSleeve)}」` : draft.wishlist ? "例:GU 寬版牛仔褲" : "例:白色帆布鞋"}
+                placeholder={autoName(draft.color, draft.part || shapePart, shapeCut) ? `沒填就叫「${autoName(draft.color, draft.part || shapePart, shapeCut)}」` : draft.wishlist ? "例:GU 寬版牛仔褲" : "例:白色帆布鞋"}
               />
             </label>
+            {nameRows()}
 
             <label className="add-field">
               <span>品牌</span>

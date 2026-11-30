@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "@phosphor-icons/react";
 import { useDialog } from "./useDialog.js";
-import { guessPart, guessSleeve, looksTilted, saveLocalItem, SLEEVE_NOUN, TILT_PARTS, updateLocalItem } from "./localWardrobe.js";
+import { guessPart, guessSleeve, looksTilted, saveLocalItem, SHORTS_RATIO, SLEEVE_NOUN, TILT_PARTS, updateLocalItem } from "./localWardrobe.js";
 import { abandonCutout } from "./cutout.js";
 import { colorName } from "./recommend.js";
 import { PARTS } from "./parts.js";
@@ -20,7 +20,6 @@ export const BATCH_MAX = 20;   // 一次最多幾張:再多手機記憶體、等
 // 品名用的叫法:guessPart 只會給這四種。下身照長寬比分短褲、長褲:推薦看品名的「短褲」判斷冷熱(wishCheck guessWarmth),
 // 叫「褲子」的短褲冷天也會被推(2026-11-02 實測灰短褲)。裙子也會進下身,名字點開可改
 const NOUN = { upperbody: "上衣", shoes: "鞋", belt: "皮帶" };
-const SHORTS_RATIO = 1.35;   // 去背修邊後 高/寬:平放的長褲 1.6 以上,短褲 1.2 以下
 // 驗收(2026-11-02,20 張實測):成雙的鞋整張去背只切到一隻、包也窄長,guessPart 全猜成長褲(h/w 1.7–2.8,長褲 1.6–2.1,有重疊)。
 // 比長褲還窄的當鞋;重疊那段分不出來,照實標「分類是猜的」
 const SHOE_RATIO = 2.2;

@@ -9,6 +9,7 @@
 
 import { readCity } from "./city.js";
 import { pairScore } from "./taste.js";
+import { bottomCut, topCut } from "./garmentCut.js";
 
 const WEARLOG_KEY = "open-wardrobe-wearlog-v1";
 
@@ -230,13 +231,10 @@ const LOW_KEY = "整套都是百搭的低調色,顏色不會打架";
  *  背心、短袖、裙子先看名字和標籤(站主有件 Oversize T 保暖度標 2,標籤寫 short sleeve,不能叫長袖) */
 function wornWords(top, bottom) {
   if (!top || !bottom) return "";
-  const topText = itemText(top), bottomText = itemText(bottom);
-  const warmth = top.warmth ?? 1;
-  const topWord = /背心|tank|sleeveless|無袖/.test(topText) ? "背心"
-    : /短袖|五分袖|半袖|short[- ]sleeve/.test(topText) ? "短袖"
-      : warmth >= 3 ? "厚上衣" : warmth >= 2 ? "長袖" : "短袖";   // 3 是帽T、大學T,也是一次加好幾件選「厚上衣」的那種;跟 4(毛衣)分開叫讀起來像兩回事
-  const skirt = /裙|skirt/.test(bottomText);
-  const bottomWord = (bottom.warmth ?? 3) <= 1 ? (skirt ? "短裙" : "短褲") : (skirt ? "長裙" : "長褲");
+  // 怎麼分短袖、長袖、厚上衣在 garmentCut.js(衣櫃的細分也讀同一份)。厚上衣 = 保暖度 3 以上:帽T、大學T、毛衣
+  const topWord = { vest: "背心", short: "短袖", long: "長袖", thick: "厚上衣" }[topCut(top)];
+  const { short, skirt } = bottomCut(bottom);
+  const bottomWord = short ? (skirt ? "短裙" : "短褲") : (skirt ? "長裙" : "長褲");
   return `,這套是${topWord}配${bottomWord}`;
 }
 

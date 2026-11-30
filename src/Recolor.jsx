@@ -2,6 +2,8 @@
 // 跟代表款同一支換色(src/standIns.js 的 recolor:留明暗、換色相),差別是底圖是這件現在的圖。
 // 整件一起換:印花、撞色會變成單一顏色,鞋底、扣環也跟著變,面板上照實講。
 // 自己加的衣服換色就直接換掉那張圖(跟「換圖」一樣,沒有復原);站主衣櫃的另存一張 override,可以「換回原圖」(App.jsx recolorImage)。
+// 2026-11-30 本人(附 UNIQLO 商品頁截圖:「網站本身只有這個顏色,但是我想改色」):新增的時候存之前也能換(AddGarment.jsx)。
+// 那時候已經在新增的對話框裡,inline 就直接畫在那個面板裡,不另開一層對話框(兩層都會接 Esc、搶焦點)。
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, X } from "@phosphor-icons/react";
@@ -15,8 +17,10 @@ const normalizeHex = (value) => (/^#[0-9a-f]{6}$/i.test(value || "") ? value.toL
  * @param item 要換色的那件(衣櫃清單裡的物件:image／fullImageId、name、color、standIn)
  * @param onClose 關掉,什麼都沒改
  * @param onApply(blob, hex, colorKey) 換好的圖、色碼;colorKey 是色票的 key(自選顏色時 null),代表款照它改品名
+ * @param inline 畫在別的對話框裡面(新增衣服的面板),不另開一層
+ * @param hint 底下那句說明的第二段;不給就照衣櫃裡那件講(回不回得來)
  */
-export function Recolor({ item, onClose, onApply }) {
+export function Recolor({ item, onClose, onApply, inline = false, hint = null }) {
   const dialogRef = useRef(null);
   const [src, setSrc] = useState(null);          // 這件現在的原圖(objectURL 或網址)
   const [hex, setHex] = useState(null);          // 目前點的顏色;null＝還沒點,預覽放原圖
@@ -27,7 +31,7 @@ export function Recolor({ item, onClose, onApply }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const close = () => { if (!saving) onClose(); };
-  useDialog(dialogRef, close);
+  useDialog(dialogRef, close, { active: !inline });
 
   // 先拿原圖(自己加的衣服清單裡是縮圖,要讀 IndexedDB 的原圖)
   useEffect(() => {
@@ -55,7 +59,8 @@ export function Recolor({ item, onClose, onApply }) {
       .finally(() => { if (run === runRef.current) setBusy(false); });
     return undefined;
   }, [src, hex]);
-  useEffect(() => () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); }, []);
+  // 關掉時預覽還在算:runRef 加一,晚回來的那張不做網址(不然漏一個,驗收 2026-11-30)
+  useEffect(() => () => { runRef.current += 1; if (previewRef.current) URL.revokeObjectURL(previewRef.current); }, []);
 
   const pick = (key) => { setColorKey(key); setHex(STAND_IN_COLORS[key].hex); };
   // 系統色盤拖的時候會連發 input 事件,等 120ms 沒動再算
@@ -83,12 +88,8 @@ export function Recolor({ item, onClose, onApply }) {
   };
 
   const name = item.name || "這件";
-  return createPortal(
-    <div className="add-overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
-      <div className="add-panel add-panel-review recolor-panel" role="dialog" aria-modal="true" aria-labelledby="recolor-title" ref={dialogRef}>
-        <button type="button" className="add-close" onClick={close} aria-label="取消" disabled={saving}>
-          <X size={20} weight="light" aria-hidden="true" />
-        </button>
+  const body = (
+      <>
         <p id="recolor-title" className="add-step">換顏色：{name}</p>
         <div className={busy ? "recolor-preview is-busy" : "recolor-preview"}>
           {src && <img src={preview || src} alt={hex ? `${name}換色後的樣子` : `${name}現在的樣子`} draggable={false} />}
@@ -111,7 +112,7 @@ export function Recolor({ item, onClose, onApply }) {
         </div>
         <small className="add-hint">
           整件一起換、留住明暗：有印花、撞色的會變成單一顏色，鞋底、扣環也跟著變。
-          {item.isLocal ? "換上之後原本的顏色就回不來；要回來得再「換圖」。" : "換上之後可以在單品頁「換回原圖」。"}
+          {hint ?? (item.isLocal ? "換上之後原本的顏色就回不來；要回來得再「換圖」。" : "換上之後可以在單品頁「換回原圖」。")}
           {item.standIn && item.isLocal ? " 代表款的品名會跟著改成新顏色。" : ""}
         </small>
         {error && <p className="add-field-error" role="alert">{error}</p>}
@@ -119,6 +120,16 @@ export function Recolor({ item, onClose, onApply }) {
           <button type="button" className="secondary-button" onClick={close} disabled={saving}>取消</button>
           <button type="button" className="primary-button" onClick={apply} disabled={!hex || busy || saving} aria-busy={saving}>{saving ? "換色中…" : "換上這個顏色"}</button>
         </div>
+      </>
+  );
+  if (inline) return <div className="recolor-inline" role="group" aria-labelledby="recolor-title">{body}</div>;
+  return createPortal(
+    <div className="add-overlay" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && close()}>
+      <div className="add-panel add-panel-review recolor-panel" role="dialog" aria-modal="true" aria-labelledby="recolor-title" ref={dialogRef}>
+        <button type="button" className="add-close" onClick={close} aria-label="取消" disabled={saving}>
+          <X size={20} weight="light" aria-hidden="true" />
+        </button>
+        {body}
       </div>
     </div>,
     document.body,

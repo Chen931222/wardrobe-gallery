@@ -301,6 +301,16 @@ h1, h2, h3 {
 .closet-index-items { display: flex; flex-wrap: wrap; column-gap: 24px; }
 /* 品牌那行:品牌多的時候先列幾個,「其他 N 個」展開 */
 .closet-index button.closet-index-more { color: var(--muted); font-size: 13px; }
+/* 上衣、下身再分(2026-11-30):目錄底下一行,字跟目錄同一套,小一號;亮著的畫底線(不跟目錄的滑動線搶) */
+.closet-cuts { display: flex; flex-wrap: wrap; column-gap: 20px; padding: 2px 0 4px; border-bottom: 1px solid var(--line); }
+.closet-cuts button {
+  appearance: none; display: inline-flex; align-items: baseline; gap: 6px; min-height: 40px; padding: 8px 0;
+  border: 0; background: none; color: var(--body); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.closet-cuts button:hover, .closet-cuts button[aria-pressed="true"] { color: var(--ink); }
+.closet-cuts button[aria-pressed="true"] .closet-index-label { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 7px; }
+.closet-cuts button[aria-pressed="true"] .closet-index-count { color: var(--accent); }
+.closet-cuts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .closet-index button.closet-index-more:hover { color: var(--ink); }
 /* 總價(2026-10-07):目錄底下一行,像帳本的小計。金額用目錄同一套數字;沒填價錢的件數照實寫在後面 */
 .closet-total {
@@ -1681,6 +1691,23 @@ h1, h2, h3 {
 }
 /* 去背好之後:白衣服被吃掉一塊可以「補滿」(cutoutFix.js 的強力模式) */
 .add-fill { display: grid; gap: 4px; margin-top: 8px; }
+/* 轉照片(2026-11-30):兩顆並排,樣式同「點一下修」那一排 */
+.add-rotate-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-rotate-buttons .add-fill-button { display: inline-flex; align-items: center; gap: 6px; }
+.add-rotate-buttons .add-straighten { border-color: var(--ink); }   /* 放歪時先按這顆 */
+/* 常用名稱(2026-11-30):名稱欄底下,一組一行;字小、框細,點了的那個框變深 */
+.add-name-choices { display: grid; gap: 6px; margin: -4px 0 14px; }
+.add-name-row { display: grid; gap: 4px; }
+.add-name-group { font-size: 12px; color: var(--muted); }
+.add-name-group small { margin-left: 8px; font-size: 11px; color: var(--muted); }
+.add-name-items { display: flex; flex-wrap: wrap; gap: 6px; }
+.add-name-items button {
+  min-height: 36px; padding: 4px 10px; border: 1px solid var(--line); background: transparent; color: var(--body);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.add-name-items button:hover { border-color: var(--ink); color: var(--ink); }
+.add-name-items button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); }
+.add-name-items button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .add-fill-button {
   justify-self: start; min-height: 40px; padding: 8px 14px;
   border: 1px solid var(--line); background: transparent; color: var(--ink);
@@ -3974,3 +4001,5 @@ button.key-button:disabled { background: transparent; opacity: .55; }   /* 還�
   .viewer-icon-close { top: max(18px, env(safe-area-inset-top)); }
   .has-modeled-image .viewer-icon-close, .modeled-heading { top: calc(20px + env(safe-area-inset-top)); }
 }
+/* 新增時換色(2026-11-30):換色面板畫在新增的面板裡,上下留跟預覽一樣的距離 */
+.recolor-inline { display: grid; gap: 12px; }

@@ -663,9 +663,35 @@ export function tiltFromMask(on, W, H) {
   const long = (a + c) / 2 + spread, short = Math.max((a + c) / 2 - spread, 1e-6);
   const theta = (0.5 * Math.atan2(2 * b, a - c) * 180) / Math.PI;   // 主軸跟水平線的夾角
   const degrees = Math.round(Math.abs(90 - Math.abs(theta)));
-  return { tilted: Math.sqrt(long / short) >= 1.6 && degrees >= 25, degrees };
+  // turn:轉正要轉幾度(正的是順時針,畫布 y 朝下,跟 theta 同一套)。往右轉到直立是 right,往左是 left(2026-11-30 新增頁的「轉正」)
+  const right = (((90 - theta) % 180) + 180) % 180 || 180;
+  return { tilted: Math.sqrt(long / short) >= 1.6 && degrees >= 25, degrees, turn: { right: Math.round(right), left: Math.round(right - 180) } };
 }
 export const TILT_PARTS = ["upperbody", "wholebody_up", "lowerbody"];
+
+/** 下身是短褲還是長褲,照去背修邊後的 高／寬(一次加好幾件 2026-11-0x 起就用這個;2026-11-30 單張新增也用)。
+ *  平放的長褲 1.6 以上,短褲 1.2 以下。放歪的不能用(橫放的長褲 高／寬 很小) */
+export const SHORTS_RATIO = 1.35;
+export const guessLength = (bitmap) => (bitmap.height / bitmap.width < SHORTS_RATIO ? "short" : "long");
+
+/** 把去背好的圖轉 degrees 度(正的是順時針),畫布撐大到裝得下,再裁掉透明邊(2026-11-30 本人「可以加入反轉照片的功能」:
+ *  橫放的褲子以前只能重拍)。每次都從沒轉過的那張轉,轉幾次都只重取樣一次 */
+export async function rotateBlob(blob, degrees) {
+  const turn = ((degrees % 360) + 360) % 360;
+  if (!turn) return blob;
+  const bitmap = await createImageBitmap(blob);
+  const rad = (turn * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rad)), sin = Math.abs(Math.sin(rad));
+  const width = Math.round(bitmap.width * cos + bitmap.height * sin), height = Math.round(bitmap.width * sin + bitmap.height * cos);
+  const canvas = Object.assign(document.createElement("canvas"), { width, height });
+  const context = canvas.getContext("2d");
+  context.translate(width / 2, height / 2);
+  context.rotate(rad);
+  context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+  bitmap.close?.();
+  const turned = await new Promise((resolve, reject) => canvas.toBlob((out) => (out ? resolve(out) : reject(new Error("轉不了這張圖"))), "image/png"));
+  return shrinkImage((await trimTransparent(turned)).blob);
+}
 export function looksTilted(bitmap) {
   const W = 64;
   const H = Math.max(8, Math.round((bitmap.height / bitmap.width) * W));

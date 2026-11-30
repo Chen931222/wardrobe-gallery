@@ -28,6 +28,7 @@ import { Wiped } from "./Wiped.jsx";
 import { QuickStart } from "./QuickStart.jsx";
 import { UpdatesSheet } from "./Updates.jsx";
 import { useIndexIndicator } from "./useIndexIndicator.js";
+import { CLOSET_CUTS, closetCut } from "./garmentCut.js";
 import { hasUnseenUpdates } from "./updates.js";
 import { demoCloset } from "./demoCloset.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
@@ -340,6 +341,8 @@ function readIndexOpen() {
 }
 
 const BRAND_PREFIX = "brand:";
+// 衣櫃細分要保暖度:站主的是標的,自己加的照品名猜(同搭配頁 wearItems)
+const withWarmth = (item) => (item.warmth === undefined ? { ...item, warmth: guessWarmth(item) } : item);
 const brandFilterOf = (activeType) => (activeType.startsWith(BRAND_PREFIX) ? activeType.slice(BRAND_PREFIX.length) : null);
 const BRANDS_SHOWN = 10;   // 品牌多的話先列件數最多的幾個,其他按「其他 N 個」
 
@@ -479,6 +482,24 @@ function ClosetIndex({ activeType, onChoose, counts, total, favCount = 0, wishCo
         </div>
       </div>
     </nav>
+  );
+}
+
+/* 上衣、下身再分一層(2026-11-30 本人「衣櫃並沒有分別長短褲長短袖」):點了上衣,目錄底下多一行「短袖 長袖 厚上衣」;
+   下身是「長褲 短褲 裙子」。怎麼分看 garmentCut.js closetCut(保暖度＋名字,跟推薦理由同一套)。
+   0 件的不列;只有一種的時候整行不出現(分了也一樣)。再點一次亮著的那個 = 回到整類。
+   不放進目錄裡面:選了分類目錄會收起來(chooseAndFold),放裡面就看不到了 */
+function ClosetCuts({ part, cut, counts, onChoose }) {
+  const cuts = (CLOSET_CUTS[part] || []).filter(([id]) => counts[id] || cut === id);
+  if (cuts.length < 2) return null;
+  return (
+    <div className="closet-cuts" role="group" aria-label={`${PARTS[part].label}再分`}>
+      {cuts.map(([id, label]) => (
+        <button key={id} type="button" aria-pressed={cut === id} onClick={() => onChoose(cut === id ? null : id)}>
+          <span className="closet-index-label">{label}</span><span className="closet-index-count">{counts[id] || 0}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -1315,6 +1336,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
 export function App() {
   const [items, setItems] = useState([]);
   const [activeType, setActiveType] = useState("all");
+  const [activeCut, setActiveCut] = useState(null);   // 上衣、下身再分的那一格(ClosetCuts);換分類就清掉
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1534,7 +1556,7 @@ export function App() {
       : activeType === "dream" ? closetItems.filter((item) => item.wishlist && item.dream)
       : activeType === "favorites" ? closetItems.filter((item) => favorites.has(item.id))
       : brandFilterOf(activeType) !== null ? closetItems.filter((item) => (brandOf(item) || "") === brandFilterOf(activeType))
-      : closetItems.filter((item) => item.part === activeType);
+      : closetItems.filter((item) => item.part === activeType && (!activeCut || closetCut(withWarmth(item)) === activeCut));
     return [...filtered].sort((a, b) => {
       // 自己加的排最前面,越新越前面;站主那批沒有建立時間,接在後面照原本的類型順序
       if (a.createdAt || b.createdAt) {
@@ -1548,7 +1570,7 @@ export function App() {
       }
       return a.id.localeCompare(b.id);
     });
-  }, [activeType, closetItems, ownedItems, favorites, searching, searchTerms]);
+  }, [activeType, activeCut, closetItems, ownedItems, favorites, searching, searchTerms]);
 
   // 帶進搭配頁的那套只用一次:離開搭配頁就清掉,不然回來時又被套回入口那套,蓋掉後來自己換的
   useEffect(() => {
@@ -1727,6 +1749,7 @@ export function App() {
 
   const chooseType = (typeId) => {
     setActiveType(typeId);
+    setActiveCut(null);
     setSelectedId(null);
     setQuery("");   // 點分類 = 回到逛分類,搜尋清掉
   };
@@ -1748,6 +1771,16 @@ export function App() {
     for (const item of closetItems) counts[item.part] = (counts[item.part] || 0) + 1;
     return counts;
   }, [closetItems]);
+  // 上衣、下身再分的件數(跟分類一樣,連想買的一起算)。自己加的沒有保暖度,照品名猜(同搭配頁 wearItems)
+  const cutCounts = useMemo(() => {
+    const counts = {};
+    for (const item of closetItems) {
+      if (item.part !== activeType) continue;
+      const cut = closetCut(withWarmth(item));
+      if (cut) counts[cut] = (counts[cut] || 0) + 1;
+    }
+    return counts;
+  }, [closetItems, activeType]);
   // 品牌的件數(跟分類一樣,連想買的一起算);沒寫的另外數
   const brandCounts = useMemo(() => {
     const counts = new Map();
@@ -1770,7 +1803,8 @@ export function App() {
     if (!loading && activeType === "favorites" && !favCount) setActiveType("all");
     // 那個品牌的衣服都改掉、刪掉了:退回全部
     if (!loading && brandFilterOf(activeType) !== null && !visibleItems.length) setActiveType("all");
-  }, [loading, activeType, wishCount, dreamCount, trashCount, favCount, visibleItems.length]);
+    if (!loading && activeCut && !cutCounts[activeCut]) setActiveCut(null);
+  }, [loading, activeType, wishCount, dreamCount, trashCount, favCount, visibleItems.length, activeCut, cutCounts]);
 
   const chooseCloset = (next) => {
     setClosetChoice(next);
@@ -2190,6 +2224,9 @@ export function App() {
               brands={brandCounts}
             />
           )}
+          {view === "closet" && !searching && CLOSET_CUTS[activeType] && (
+            <ClosetCuts part={activeType} cut={activeCut} counts={cutCounts} onChoose={setActiveCut} />
+          )}
           {view === "closet" && activeType !== "trash" && (CAN_EDIT || anyPrice) && <ClosetTotal items={visibleItems} />}
           {/* 想買的 ↔ 夢幻逸品一次搬幾件:按了進挑選模式(動作列在畫面底下) */}
           {view === "closet" && CAN_ADD && !searching && !picking && (activeType === "wishlist" || activeType === "dream") && visibleItems.some(canEditItem) && (
@@ -2340,7 +2377,7 @@ export function App() {
           <TrashGrid items={trashItems} onRestore={restoreItem} onPurge={purgeItem} canPurge={canPurge} />
         )}
         {view === "closet" && !!closetItems.length && activeType !== "trash" && (
-          <section className="gallery-grid" aria-label={searching ? `「${query.trim()}」的搜尋結果` : `${activeType === "wishlist" ? "想買的" : activeType === "dream" ? "夢幻逸品的" : activeType === "favorites" ? "最愛的" : brandFilterOf(activeType) !== null ? brandFilterOf(activeType) || "沒寫品牌的" : TYPE_MAP[activeType]?.label || "全部"}衣物`}>
+          <section className="gallery-grid" aria-label={searching ? `「${query.trim()}」的搜尋結果` : `${activeType === "wishlist" ? "想買的" : activeType === "dream" ? "夢幻逸品的" : activeType === "favorites" ? "最愛的" : brandFilterOf(activeType) !== null ? brandFilterOf(activeType) || "沒寫品牌的" : activeCut ? CLOSET_CUTS[activeType]?.find(([id]) => id === activeCut)?.[1] || "" : TYPE_MAP[activeType]?.label || "全部"}衣物`}>
             {visibleItems.map((item) => (
               <GalleryItem
                 key={item.id}
