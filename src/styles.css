@@ -1695,6 +1695,16 @@ h1, h2, h3 {
 .add-rotate-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .add-rotate-buttons .add-fill-button { display: inline-flex; align-items: center; gap: 6px; }
 .add-rotate-buttons .add-straighten { border-color: var(--ink); }   /* 放歪時先按這顆 */
+/* 照片下面那句:自動分成哪一種,沒把握就三顆按鈕(2026-12-23) */
+.add-kind-ask { display: grid; gap: 8px; margin: 0; }
+.add-kind-ask.is-sure { display: block; }
+.add-kind-ask p, .add-kind-ask.is-sure { margin: 0; font-size: 14px; color: var(--ink); }
+.add-kind-ask b { font-weight: 600; }
+.add-kind-ask span { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-kind-ask button { min-height: 44px; padding: 0 14px; border: 1px solid var(--control); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.add-kind-ask button:hover { border-color: var(--ink); }
+.add-kind-ask button[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.add-kind-ask button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 /* 常用名稱(2026-11-30):名稱欄底下,一組一行;字小、框細,點了的那個框變深 */
 .add-name-choices { display: grid; gap: 6px; margin: -4px 0 14px; }
 .add-name-row { display: grid; gap: 4px; }
@@ -3905,13 +3915,21 @@ h1, h2, h3 {
 .batch-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border: 1px solid var(--line); background: var(--paper); }
 .batch-row img, .batch-blank { flex: none; width: 52px; height: 52px; object-fit: contain; }
 .batch-blank { display: grid; place-items: center; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); background: var(--surface); }
-.batch-text { display: grid; gap: 2px; min-width: 0; }
+.batch-text { flex: 1 1 0; display: grid; gap: 2px; min-width: 0; }
 .batch-text b { font-weight: 600; font-size: 14px; color: var(--ink); }
 .batch-text small { font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
-/* 上衣那一列的選單(2026-11-29):44px 手指按得到;16px 字 iOS 點了才不會整頁放大 */
-.batch-kind { flex: none; margin-left: auto; min-height: 44px; width: 5.4em; padding: 0 2px 0 8px; border: 1px solid var(--control); border-radius: 0;
+/* 每一列的種類選單(2026-11-29 上衣那幾列,2026-12-23 每一列都有):44px 手指按得到;16px 字 iOS 點了才不會整頁放大 */
+.batch-kind { flex: none; margin-left: auto; min-height: 44px; width: 6.6em; padding: 0 2px 0 8px; border: 1px solid var(--control); border-radius: 0;
   background: var(--paper); color: var(--ink); font: inherit; font-size: 16px; }
 .batch-kind:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* 沒把握的那幾件(2026-12-23):最像的三種排成按鈕,放在品名下面、跟品名對齊;外框深一點,掃一眼就找得到 */
+.batch-row.is-ask, .batch-row.is-turn { flex-wrap: wrap; }   /* is-turn:放歪的那列點完種類,「轉直」還在,一樣要換到下一行 */
+.batch-row.is-ask { border-color: var(--ink); }
+.batch-ask { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 8px; padding-left: 64px; }
+.batch-ask button { min-height: 44px; padding: 0 12px; border: 1px solid var(--control); border-radius: 0; background: var(--paper); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.batch-ask button:hover { border-color: var(--ink); }
+.batch-ask button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (max-width: 480px) { .batch-ask { padding-left: 0; } }
 .batch-row.is-work { border-color: var(--control); }
 .batch-row.is-fail .batch-text small { color: var(--danger); }
 .batch-actions { align-items: center; justify-content: space-between; flex-wrap: wrap; }

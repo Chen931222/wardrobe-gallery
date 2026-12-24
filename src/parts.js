@@ -4,7 +4,7 @@
 // 漏一處那一類的衣服就在那裡看不到。分組照衣櫃目錄的樣子:衣服、鞋襪、配件、隨身小物。
 // 「隨身小物」(鋼筆、皮夾、打火機)不是穿在身上的,推薦不會自動配;手動穿上時人台把它畫在胸前口袋。
 export const PART_GROUPS = [
-  { id: "clothes", label: "衣服", parts: ["upperbody", "wholebody_up", "lowerbody"] },
+  { id: "clothes", label: "衣服", parts: ["upperbody", "wholebody_up", "lowerbody", "dress"] },
   { id: "feet", label: "鞋襪", parts: ["shoes", "socks"] },
   { id: "accessories", label: "配件", parts: ["bag", "eyewear", "wrist", "belt", "necklace", "ring", "accessories_up"] },
   { id: "carry", label: "隨身", parts: ["carry"] },
@@ -15,6 +15,8 @@ export const PARTS = {
   upperbody: { label: "上衣", singular: "上衣" },
   wholebody_up: { label: "外套", singular: "外套" },
   lowerbody: { label: "下身", singular: "下身" },
+  // 洋裝(2026-12-23):一件抵上衣＋下身。以前只能放上衣或下身,推薦會再配一件褲子
+  dress: { label: "洋裝", singular: "洋裝" },
   shoes: { label: "鞋子", singular: "鞋子" },
   socks: { label: "襪子", singular: "襪子" },
   bag: { label: "包款", singular: "包" },

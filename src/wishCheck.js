@@ -11,6 +11,7 @@ const KINDS = {
     ["襯衫", /襯衫/], ["帽T", /帽T|連帽/], ["衛衣", /衛衣|大學T/], ["背心", /背心/], ["Polo 衫", /polo/i],
     ["針織", /毛衣|針織|開襟/], ["長袖", /長袖/], ["T恤", /T恤|短袖|素T|\bT\b|五分袖/],
   ],
+  dress: [["洋裝", /洋裝|連身裙|裙/]],
   lowerbody: [["短褲", /短褲/], ["裙子", /裙/], ["牛仔褲", /牛仔|丹寧/], ["西裝褲", /西裝/], ["運動褲", /運動|棉褲/], ["長褲", /褲/]],
   wholebody_up: [["球衣", /球衣/], ["西裝外套", /西裝/], ["大衣", /大衣|羽絨/], ["皮衣", /皮衣|騎士/], ["外套", /外套|夾克/]],
   shoes: [["拖鞋", /拖|涼鞋/], ["靴子", /靴/], ["球鞋", /鞋/]],
@@ -195,7 +196,7 @@ export function findSameStyle(item, owned, options) {
 }
 
 export function kindLabel(item) {
-  return kindOf(item) || { upperbody: "上衣", lowerbody: "下身", wholebody_up: "外套", shoes: "鞋", bag: "包", socks: "襪子", eyewear: "眼鏡", wrist: "錶", belt: "皮帶", necklace: "項鍊", ring: "戒指", accessories_up: "配件", carry: "小物" }[item.part] || "單品";
+  return kindOf(item) || { upperbody: "上衣", lowerbody: "下身", dress: "洋裝", wholebody_up: "外套", shoes: "鞋", bag: "包", socks: "襪子", eyewear: "眼鏡", wrist: "錶", belt: "皮帶", necklace: "項鍊", ring: "戒指", accessories_up: "配件", carry: "小物" }[item.part] || "單品";
 }
 
 /* 自己加的衣服(想買的、按了「已經買了」的)沒有保暖度(那是離線流程替衣櫃補的),從品名猜。1 最薄、5 最厚,跟衣櫃同一把尺。 */
@@ -203,12 +204,14 @@ export function guessWarmth(item) {
   const name = item.name || "";
   switch (item.part) {
     case "wholebody_up":
-      if (/羽絨|大衣|皮衣|騎士|羊毛|厚外套/.test(name)) return 5;   // 厚外套:一次加好幾件時選的(2026-11-29)
-      if (/球衣|罩衫|防風|襯衫式|襯衫外套|襯衫夾克|shacket/i.test(name)) return 2;   // 襯衫外套(2026-11-30 本人衣櫃)比一般外套薄
+      if (/羽絨|大衣|皮衣|騎士|羊毛|厚外套|鋪棉|毛呢|雪衣/.test(name)) return 5;   // 厚外套:一次加好幾件時選的(2026-11-29)
+      if (/薄外套|球衣|罩衫|防風|襯衫式|襯衫外套|襯衫夾克|shacket/i.test(name)) return 2;   // 襯衫外套(2026-11-30 本人衣櫃)比一般外套薄
       return 3;
     case "upperbody":
       // 背心先看(2026-11-30):「針織背心」舊版先中「針織」變 4(冬天等級),衣櫃又算短袖。針織、毛料的背心算 2,其他 1
       if (/背心|無袖/.test(name)) return /針織|毛/.test(name) ? 2 : 1;
+      // 寫了短袖就是短袖,先看(2026-12-23 評審抓到):「短袖針織衫」以前先中「針織」變 4,32° 不推、12° 才推
+      if (/短袖|五分袖|半袖/.test(name)) return 1;
       if (/毛衣|針織|毛絨|刷毛|法蘭絨/.test(name)) return 4;
       if (/帽T|連帽|衛衣|大學T|厚上衣/.test(name)) return 3;   // 厚上衣:一次加好幾件時選的(2026-11-29)。不認單一個「厚」:網購品名「厚磅T恤」是短袖
       if (/短袖|五分袖|半袖|背心/.test(name)) return 1;
@@ -217,6 +220,9 @@ export function guessWarmth(item) {
       return 1;
     case "lowerbody":
       return /短褲|短裙/.test(name) ? 1 : 3;
+    case "dress":
+      if (/無袖|細肩帶|背心|短袖|五分袖/.test(name)) return 1;
+      return /毛衣|針織|刷毛|厚/.test(name) ? 3 : /長袖/.test(name) ? 2 : 1;
     case "shoes":
       return /拖|涼鞋/.test(name) ? 1 : 2;
     default:
@@ -231,12 +237,13 @@ function feelsLikeFor(piece) {
   if (piece.part === "wholebody_up") return w >= 5 ? 14 : w >= 3 ? 19 : 23;
   if (piece.part === "upperbody") return w >= 4 ? 17 : w >= 3 ? 20 : w >= 2 ? 24 : 29;
   if (piece.part === "lowerbody") return w <= 1 ? 29 : 21;
+  if (piece.part === "dress") return w >= 3 ? 18 : w >= 2 ? 23 : 28;
   return 22;
 }
 
 /* 主角配什麼最能看出搭不搭:上衣看下身、下身看上衣、外套看上衣、鞋看下身。 */
-const PARTNER = { upperbody: "lowerbody", lowerbody: "upperbody", wholebody_up: "upperbody", shoes: "lowerbody", bag: "upperbody", socks: "shoes" };
-const CORE = ["upperbody", "lowerbody", "wholebody_up", "shoes"];
+const PARTNER = { upperbody: "lowerbody", lowerbody: "upperbody", wholebody_up: "upperbody", dress: "shoes", shoes: "lowerbody", bag: "upperbody", socks: "shoes" };
+const CORE = ["upperbody", "lowerbody", "dress", "wholebody_up", "shoes"];
 
 /**
  * 把想買的那件鎖住,讓推薦引擎從已經有的衣服裡配,挑配色分數最高、彼此不重複的 3 套。
@@ -246,7 +253,7 @@ export function wishOutfits(wish, owned, { want = 3, tries = 40 } = {}) {
   const piece = { ...wish, warmth: warmthWithCut(wish, guessWarmth) };
   const feelsLike = feelsLikeFor(piece);
   const weather = { feelsLike, rainProb: 0 };
-  const locked = ["upperbody", "lowerbody", "wholebody_up", "shoes", "bag", "socks"].includes(piece.part) ? { [piece.part]: piece } : {};
+  const locked = ["upperbody", "lowerbody", "dress", "wholebody_up", "shoes", "bag", "socks"].includes(piece.part) ? { [piece.part]: piece } : {};
 
   const seen = new Map();
   for (let i = 0; i < tries; i += 1) {

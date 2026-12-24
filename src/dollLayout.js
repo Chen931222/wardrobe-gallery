@@ -32,6 +32,7 @@ export const dollMarkup = () => DOLL_SHAPES.map((d) => `<path d="${d}"/>`).join(
 export const SLOT_STYLE = {
   socks:          { left: 35, top: 70,   width: 30, height: 12,   z: 2 },
   shoes:          { left: 36, top: 82,   width: 28, height: 18,   z: 3 },
+  dress:          { left: 25, top: 16,   width: 50, height: 60,   z: 5 },   // 洋裝(2026-12-23):從肩到膝蓋上下,抵上衣＋下身
   lowerbody:      { left: 31, top: 35,   width: 38, height: 50,   z: 4 },   // 2026-10-19 褲腰提到腰(y119),跟量得到的那把尺同一條線
   upperbody:      { left: 25, top: 16,   width: 50, height: 36,   z: 5 },
   // 襯衫層(2026-10-08):疊在上衣外面、外套裡面
@@ -69,6 +70,7 @@ const TARGET = {
   shirt:        { key: 80, x: 100, y: 57,  height: [95, 165] },
   wholebody_up: { key: 86, x: 100, y: 56,  height: [95, 165] },
   lowerbody:    { key: 62, x: 100, y: 118, height: [45, 400], hem: HEM_LINE },
+  dress:        { key: 62, x: 100, y: 58,  height: [120, 234], hem: HEM_LINE },   // key 是腰寬(平放約 38cm)
   shoes:        { key: SHOE_KEY, x: 100, y: FLOOR, height: [34, 60] },
   bag:          { key: 44, x: 140, y: 146, height: [24, 85], outline: [50, 62] },   // 掛在右臀(y150)外側   // 50×62:連背帶不超過大腿那麼寬,背帶尾巴不甩出人台;後背包比較高,高度留多一點
 };

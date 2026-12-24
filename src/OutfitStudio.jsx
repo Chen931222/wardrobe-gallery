@@ -4,6 +4,7 @@ import { fullWidth } from "./fullWidth.js";
 import { useIndexIndicator } from "./useIndexIndicator.js";
 import { ArrowCounterClockwise, ArrowsClockwise, CalendarCheck, Export, FloppyDisk, ImageSquare, Lock, LockOpen, MagnifyingGlass, Microphone, Sparkle, Trash, X } from "@phosphor-icons/react";
 import { CitySelect, WeatherCredit } from "./CitySelect.jsx";
+import { CUT_WORDS } from "./garmentCut.js";
 import { adjustIntent, fetchWeather, findItemForSwap, parseRequest, rainOnlySlots, randomOutfit, readWearLog, recommendOutfit, weatherFor, recordWear, unrecordWear } from "./recommend.js";
 import { syncCode } from "./sync.js";
 import { track } from "./analytics.js";
@@ -54,9 +55,22 @@ const RACK_TABS = [
   { id: "shirt", label: "襯衫", slots: ["shirt"] },
   { id: "wholebody_up", label: "外套", slots: ["wholebody_up"] },
   { id: "lowerbody", label: "下身", slots: ["lowerbody"] },
+  { id: "dress", label: "洋裝", slots: ["dress"] },   // 2026-12-23;沒有洋裝的衣櫃不會多這一格(空的分頁不列)
   { id: "feet", label: "鞋襪", slots: ["shoes", "socks"] },
   { id: "accessories", label: "配件", slots: ["bag", "eyewear", "wrist", "belt", "necklace", "ring", "accessories_up", "carry"] },
 ];
+
+/* 洋裝一件抵上衣＋下身(2026-12-23):穿上洋裝就脫掉上衣、襯衫、下身;穿上其中一件就脫掉洋裝。
+   人台、推薦指定的那件(照部位排)都用這支放 */
+const MILD_DAY = { temp: 25, feelsLike: 25, desc: "", rainProb: 0, tMax: 27, tMin: 22 };   // 換單品時抓不到天氣就當這樣
+const BODY_SLOTS = ["upperbody", "shirt", "lowerbody"];
+export function putOn(outfit, slot, item) {
+  const next = { ...outfit, [slot]: item };
+  if (!item) return next;
+  if (slot === "dress") for (const key of BODY_SLOTS) next[key] = null;
+  else if (BODY_SLOTS.includes(slot)) next.dress = null;
+  return next;
+}
 
 /* 給推薦引擎的鎖:引擎沒有襯衫格。只鎖了襯衫(身上沒有別的上衣)就當成鎖住上衣;上衣、襯衫都鎖了,引擎只管上衣,襯衫事後放回去 */
 function toEngineLocks(locked) {
@@ -176,7 +190,10 @@ const TRY_SEEN_KEY = "pairthis-try-seen";
 /** 指令要的東西怎麼說:「黑色」＋「開襟」＋「外套」;都沒講就用那一格的名稱 */
 function askedLabel(spec, fallback) {
   const descriptors = (spec.descriptors || []).map((group) => group[0]).filter((word) => !(spec.category || "").includes(word));
-  return `${spec.color?.word ? `${spec.color.word}色` : ""}${descriptors.join("")}${spec.category || fallback}`.replace(/t(?=恤)|(?<=[帽學])t/g, "T");   // 比對時轉過小寫,講回來要是帽T
+  // 講了長短、厚薄就一起講回來:只有厚外套時說「櫃裡沒有薄外套」,不是「沒有外套」
+  const cut = spec.cut ? CUT_WORDS[spec.cut.cut] : "", base = spec.category || fallback;
+  const kind = !cut || base.includes(cut) || descriptors.some((word) => word.includes(cut)) ? base : !spec.category || cut.includes(base) ? cut : `${cut}${base}`;
+  return `${spec.color?.word ? `${spec.color.word}色` : ""}${descriptors.join("")}${kind}`.replace(/t(?=恤)|(?<=[帽學])t/g, "T");   // 比對時轉過小寫,講回來要是帽T
 }
 
 /**
@@ -575,7 +592,7 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       const slot = slotOf(item);
       const removing = current[slot]?.id === item.id;
       if (removing && adjusting === slot) setAdjusting(null);
-      return { ...current, [slot]: removing ? null : item };
+      return putOn(current, slot, removing ? null : item);
     });
   };
 
@@ -742,7 +759,7 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       if (lockedLabels.length) result.reasons.push(`鎖住沒動:${lockedLabels.join("、")}`);
       if (rainSlots) {
         // 鞋和包怕雨被換掉,引擎自己會講(「帆布、真皮的鞋先收著」);上衣、褲子、外套怕雨(針織、真皮、燈芯絨)要另外講
-        for (const slot of ["upperbody", "shirt", "lowerbody", "wholebody_up"]) {
+        for (const slot of ["upperbody", "shirt", "lowerbody", "dress", "wholebody_up"]) {
           const before = wearing[slot];
           if (!before || !rainSlots.includes(slot) || after[slot]?.id === before.id) continue;
           // 怕雨的襯衫換成 T 恤會換到上衣格(反過來也是):那一格本來空著的話,算是換成它
@@ -752,7 +769,7 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
         for (const slot of rain.stuck) {
           if (!userLocked.includes(slot)) result.reasons.push(`「${wearing[slot].name}」怕雨,不過櫃裡沒有不怕雨的${SLOT_LABEL[slot]},先穿著`);
         }
-        const keptSlots = ["upperbody", "shirt", "wholebody_up", "lowerbody", "shoes", "bag"]
+        const keptSlots = ["upperbody", "shirt", "wholebody_up", "lowerbody", "dress", "shoes", "bag"]
           .filter((slot) => wearing[slot] && !rainSlots.includes(slot) && !rain.stuck.includes(slot) && !userLocked.includes(slot));
         // 自己加的衣服沒標怕不怕雨(rainOk 沒有或 null),引擎當成不怕:不能說成「沒有怕雨的」,要講去哪裡標(單品頁「怕雨嗎」,2026-11-03 起)
         const unmarked = keptSlots.some((slot) => wearing[slot].rainOk == null);
@@ -767,7 +784,7 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       if (pin) {
         const found = findSwap(pin, wearLog);
         if (found) {
-          result.outfit[found.item.part] = found.item;   // 放進它自己的格子(見上面換單品)
+          result.outfit = Object.fromEntries(Object.entries(putOn(result.outfit, found.item.part, found.item)).filter(([, item]) => item));   // 放進它自己的格子(見上面換單品)
           const asked = askedLabel(pin, SLOT_LABEL[pin.slot]);
           result.reasons.push(found.exact
             ? `照你指定換上「${found.item.name}」`
@@ -844,23 +861,49 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
     setDailyBusy(true);
     try {
       if (!weatherRef.current) weatherRef.current = await fetchWeather().catch(() => null);
-      const weather = weatherRef.current || { temp: 25, feelsLike: 25, desc: "", rainProb: 0, tMax: 27, tMin: 22 };
+      const weather = weatherRef.current || MILD_DAY;
       const lockedStudio = {};
-      for (const key of ["upperbody", "shirt", "lowerbody", "wholebody_up", "shoes", "socks", "bag"]) if (key !== slot && wearing[key]) lockedStudio[key] = wearing[key];
+      for (const key of ["upperbody", "shirt", "lowerbody", "dress", "wholebody_up", "shoes", "socks", "bag"]) if (key !== slot && wearing[key]) lockedStudio[key] = wearing[key];
       // 換上衣時身上的襯衫不算鎖(引擎會把它當上衣、整件不換);換襯衫時身上的上衣也一樣
       if (slot === "upperbody" || slot === "shirt") { delete lockedStudio.upperbody; delete lockedStudio.shirt; }
+      if (slot === "dress") for (const key of BODY_SLOTS) delete lockedStudio[key];   // 穿著上衣＋褲子時說「換一件洋裝」:那兩件會被換掉,不算鎖
       const engineSlot = slot === "shirt" ? "upperbody" : slot;
       const avoid = new Map(wearing[slot] ? [[wearing[slot].id, 99]] : []);
-      const result = recommendOutfit(items, weather, readWearLog(), lastIntentRef.current, toEngineLocks(lockedStudio), avoid, readTaste());
+      // 換洋裝:只在洋裝裡挑,不要引擎改配成上衣＋褲子
+      const pool = slot === "dress" ? items.filter((item) => item.part !== "upperbody" && item.part !== "lowerbody") : items;
+      const result = recommendOutfit(pool, weather, readWearLog(), lastIntentRef.current, toEngineLocks(lockedStudio), avoid, readTaste());
       const next = result.outfit?.[engineSlot];
       const label = SLOT_LABEL[slot];
       if (!next || next.id === wearing[slot]?.id) { setDaily({ understood: `櫃裡沒有別的${label}可以換`, did: true }); return; }
       const nextSlot = slotOf(next);
       setAdjusting(null);
       pushHistory(wearing); dirtyRef.current = true;
-      setWearing((current) => ({ ...current, [nextSlot]: next }));
-      noteRecommendation({ ...wearing, [nextSlot]: next });
+      setWearing((current) => putOn(current, nextSlot, next));
+      noteRecommendation(putOn(wearing, nextSlot, next));
       setDaily({ understood: `換上「${next.name}」`, did: true, reasons: ["配著身上其他幾件挑的"] });
+    } finally {
+      setDailyBusy(false);
+    }
+  };
+
+  // 洋裝脫掉以後只剩半套、或什麼都沒有:配著身上其他幾件把上衣、下身補齊(2026-12-23 驗收:「換成白色襯衫」人台只剩襯衫)。
+  // base:脫掉洋裝之後的那套
+  const dressOff = async (base, understood, notes = []) => {
+    setDailyBusy(true);
+    try {
+      if (!weatherRef.current) weatherRef.current = await fetchWeather().catch(() => null);
+      const weather = weatherRef.current || MILD_DAY;
+      const kept = Object.fromEntries(Object.entries(base).filter(([, item]) => item));
+      const result = recommendOutfit(items.filter((item) => item.part !== "dress"), weather, readWearLog(), lastIntentRef.current, toEngineLocks(kept), null, readTaste());
+      const missing = [!base.upperbody && !base.shirt && "upperbody", !base.lowerbody && "lowerbody"].filter(Boolean);
+      const added = missing.map((part) => result.outfit?.[part]).filter(Boolean);
+      const next = added.reduce((outfit, item) => putOn(outfit, slotOf(item), item), base);
+      const lacks = missing.filter((part) => !added.some((item) => item.part === part)).map((part) => SLOT_LABEL[part]);
+      setAdjusting(null);
+      pushHistory(wearing); dirtyRef.current = true;
+      setWearing(next);
+      noteRecommendation(next);
+      setDaily({ understood, did: true, reasons: [...notes, `洋裝脫掉了${added.length ? `,配上${added.map((item) => `「${item.name}」`).join("和")}` : ""}${lacks.length ? `;櫃裡還沒有${lacks.join("、")}可以配` : ""}`] });
     } finally {
       setDailyBusy(false);
     }
@@ -914,7 +957,9 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
         noteDislike(wearing[req.slot].id, Object.entries(wearing).filter(([key, item]) => key !== req.slot && item).map(([, item]) => item.id));
       }
       // 只說「換一件上衣」「褲子不好看」:不是隨便抓一件,而是其他幾件都不動、配著它們和天氣挑最搭的那一件
-      if (vague && ["upperbody", "lowerbody", "shoes", "bag"].includes(req.slot) && wearing.upperbody && wearing.lowerbody) {
+      const pair = Boolean(wearing.upperbody && wearing.lowerbody);
+      const matchable = ["upperbody", "lowerbody"].includes(req.slot) ? pair : ["dress", "shoes", "bag"].includes(req.slot) && (pair || Boolean(wearing.dress));
+      if (vague && matchable) {
         swapToMatch(req.slot);
         return;
       }
@@ -929,7 +974,7 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       const asked = askedLabel(req, askedSlotLabel);
       // 指定的顏色或品類櫃裡沒有:不硬換一件(2026-10-28 本人:「換成黑色襯衫」換上白襯衫,「顏色也不對」)。
       // 身上不動,講清楚缺什麼、最接近的是哪幾件,要換就自己在衣架點
-      if (!req.byText && (!found.colorHit || !found.catHit)) {
+      if (!req.byText && (!found.colorHit || !found.catHit || !found.cutHit)) {
         const worn = (item) => Object.values(wearing).some((piece) => piece?.id === item.id);
         const alt = found.altColor && !worn(found.altColor) ? found.altColor : null;
         setDaily({
@@ -943,6 +988,8 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
         });
         return;
       }
+      const notes = found.exact ? [] : [`櫃裡沒有${asked},這件最接近`];
+      if (wearing.dress && BODY_SLOTS.includes(slot)) { dressOff(putOn(wearing, slot, found.item), `換上「${found.item.name}」`, notes); return; }
       setAdjusting(null);
       pushHistory(wearing); dirtyRef.current = true;
       // 上衣和襯衫是同一件「上身」:說「換成襯衫」是要換掉身上那件上衣,不是疊在外面(2026-10-28 本人:「原本的衣服不會被拿掉」)
@@ -950,13 +997,12 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       setWearing((current) => {
         const next = { ...current };
         if (TOP.includes(slot) && TOP.includes(req.slot)) { next.upperbody = null; next.shirt = null; }
-        next[slot] = found.item;
-        return next;
+        return putOn(next, slot, found.item);
       });
       setDaily({
         understood: `換上「${found.item.name}」`,   // 2026-11-06:原本只把打的字講一遍(「換上衣:帽t」),換成哪件要看別處
         did: true,
-        reasons: found.exact ? [] : [`櫃裡沒有${asked},這件最接近`],
+        reasons: notes,
       });
       return;
     }
@@ -967,6 +1013,11 @@ export function OutfitStudio({ items, initialOutfit = null, initialDaily = null,
       const names = (list) => list.map((slot) => SLOT_LABEL[slot]).join("、");
       const had = slots.filter((slot) => wearing[slot]);
       const missing = slots.filter((slot) => !wearing[slot]);
+      // 「不要洋裝」是要換穿別的,不是什麼都不穿;講「脫掉洋裝」才只脫
+      if (had.includes("dress") && !/脫/.test(req.raw || "")) {
+        dressOff(Object.fromEntries(Object.entries(wearing).map(([slot, item]) => [slot, slots.includes(slot) ? null : item])), `不穿${names(had)}`);
+        return;
+      }
       if (slots.includes(adjusting)) setAdjusting(null);
       pushHistory(wearing); dirtyRef.current = true;
       setWearing((current) => {

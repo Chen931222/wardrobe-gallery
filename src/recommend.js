@@ -9,7 +9,7 @@
 
 import { readCity } from "./city.js";
 import { pairScore } from "./taste.js";
-import { bottomCut, topCut } from "./garmentCut.js";
+import { bottomCut, chosenCut, cutIdOf, topCut } from "./garmentCut.js";
 
 const WEARLOG_KEY = "open-wardrobe-wearlog-v1";
 
@@ -101,6 +101,19 @@ function recencyPenalty(item, wearLog) {
 /** 這條下身繫得了皮帶嗎:鬆緊帶、抽繩、運動褲、棉褲沒有褲頭,不配皮帶。 */
 const takesBelt = (bottom) => Boolean(bottom) && !/抽繩|鬆緊|drawstring|elastic|sweat|運動|棉褲|jogger|束口|legging/.test(itemText(bottom));
 
+/** 自動分類很沒把握、還沒有人確認的(kindUnsure,2026-12-23)先不拿來配:背心被當成洋裝、牛仔褲被當成外套,整套就不成樣子。
+ *  例外:那一類一件確認過的都沒有,又總得穿(上衣、下身),才照用,不然剛加進來的人什麼都配不出來。
+ *  鎖住、點名的那件不受影響(呼叫端另外傳 locked) */
+function settledItems(items) {
+  const sure = {};
+  for (const item of items) if (!item.kindUnsure && !item.wishlist) sure[item.part] = (sure[item.part] || 0) + 1;
+  const has = (part) => items.some((item) => item.part === part && !item.wishlist);
+  const pair = has("upperbody") && has("lowerbody");
+  // 總得穿的那幾格才拿沒確認的來湊:沒有別件上衣、沒有別件下身、沒有上衣下身可穿時的洋裝。外套、鞋、包、帽子沒確認就不穿
+  const needed = (part) => (part === "upperbody" || part === "lowerbody" ? !sure[part] : part === "dress" && !pair && !sure.dress);
+  return items.filter((item) => !item.kindUnsure || needed(item.part));
+}
+
 /** 太陽眼鏡:只在不太會下雨的日子配;一般眼鏡照戴。 */
 const isSunglasses = (item) => /太陽|墨鏡|sunglass|sun-glass/i.test(`${item?.name || ""} ${(item?.tags || []).join(" ")}`);
 const SUNNY_RAIN_MAX = 40;
@@ -110,7 +123,7 @@ const SUNNY_RAIN_MAX = 40;
  * window:差最高分超過這麼多的直接不考慮,扣 2 分以上的(怕雨、冷天短褲、差一級保暖)不會被抽到。
  * temperature:越小越偏高分;差 1 分機率差 e^(1/temperature) 倍。 */
 function pickByScore(candidates, { window = 2, temperature = 0.8 } = {}) {
-  const top = Math.max(...candidates.map((entry) => entry.score));
+  const top = candidates.reduce((max, entry) => Math.max(max, entry.score), -Infinity);   // 不用 Math.max(...):衣服上百件時組合超過十萬,展開會爆掉
   const near = candidates.filter((entry) => entry.score >= top - window);
   const weights = near.map((entry) => Math.exp((entry.score - top) / temperature));
   let roll = Math.random() * weights.reduce((sum, weight) => sum + weight, 0);
@@ -141,6 +154,12 @@ function needOuter(feelsLike, rainProb) {
 const outerFits = (outer, feelsLike) => {
   const warmth = outer.warmth ?? 3;
   return warmth >= 5 ? feelsLike < 18 : warmth >= 4 ? feelsLike < 20 : true;
+};
+
+/** 這件洋裝這個體感穿得住嗎:短袖、無袖(1)22° 以上;長袖(2)16–29°;厚的(3)24° 以下。涼的時候外套另外加 */
+const dressFits = (dress, feelsLike) => {
+  const warmth = dress.warmth ?? 1;
+  return warmth >= 3 ? feelsLike <= 24 : warmth >= 2 ? feelsLike >= 16 && feelsLike < 30 : feelsLike >= 22;
 };
 
 /** 什麼時候的天氣:打「明天」或晚上 9 點到清晨 5 點看下一個白天(伺服器算好的 weather.tomorrow),打「今天」或白天看現在 */
@@ -230,6 +249,7 @@ const LOW_KEY = "整套都是百搭的低調色,顏色不會打架";
 /** 「,這套是短袖配短褲」「,這套是厚上衣配長褲」。看保暖度(站主的是標的,自己加的是照品名猜的);
  *  背心、短袖、裙子先看名字和標籤(站主有件 Oversize T 保暖度標 2,標籤寫 short sleeve,不能叫長袖) */
 function wornWords(top, bottom) {
+  if (top?.part === "dress") return ",這套穿洋裝";
   if (!top || !bottom) return "";
   // 怎麼分短袖、長袖、厚上衣在 garmentCut.js(衣櫃的細分也讀同一份)。厚上衣 = 保暖度 3 以上:帽T、大學T、毛衣
   const topWord = { vest: "背心", short: "短袖", long: "長袖", thick: "厚上衣" }[topCut(top)];
@@ -288,7 +308,7 @@ const KIND = {
   jersey: (i) => /球衣|jersey/.test(itemText(i)),
   hooded: (i) => /帽t|hoodie|連帽/.test(itemText(i)),
   knit: (i) => /針織|毛衣|knit|sweater/.test(itemText(i)),
-  shorts: (i) => i.part === "lowerbody" && /短褲|shorts/.test(itemText(i)),
+  shorts: (i) => i.part === "lowerbody" && (/短褲|shorts/.test(itemText(i)) || chosenCut(i) === "shorts"),
   slides: (i) => i.tags?.includes("slides") || /拖鞋|涼鞋/.test(i.name || ""),
   leatherShoe: (i) => /真皮|皮鞋|leather|loafer|oxford|derby/.test(itemText(i)),
   runner: (i) => /慢跑|running|mesh|網布/.test(itemText(i)),
@@ -298,7 +318,9 @@ const KIND = {
 /* 每件的種類只算一次:主迴圈是 上衣×下身×外套 幾萬種組合,每組都重跑十幾條正規表示式的話,
    一次推薦要多花幾百毫秒(2026-10-05 實測:4000 次推薦從 20 秒變成跑不完) */
 const kindCache = new WeakMap();
+const NO_KINDS = {};
 function kindsOf(item) {
+  if (!item) return NO_KINDS;   // 洋裝那套沒有下身
   let kinds = kindCache.get(item);
   if (!kinds) {
     kinds = {};
@@ -320,7 +342,7 @@ function styleClash(top, bottom, outer) {
     if (o.jersey && (t.dressShirt || b.dressPants)) penalty -= 2.5;
     if (o.hooded && t.hooded) penalty -= 2;   // 帽子疊帽子
   }
-  if (Number(t.patterned) + Number(b.patterned) + Number(Boolean(o?.patterned)) >= 2) penalty -= 1.8;   // 花的只留一件
+  if (Number(Boolean(t.patterned)) + Number(Boolean(b.patterned)) + Number(Boolean(o?.patterned)) >= 2) penalty -= 1.8;   // 花的只留一件
   return penalty;
 }
 
@@ -493,7 +515,7 @@ const itemText = (item) => `${item.name || ""} ${(item.tags || []).join(" ")}`.t
 // 「深藍連帽防風外套(Polo Ralph Lauren)」是防風外套,都不是 Polo 衫(審查 F15)。
 // 「卡其」是顏色也是褲型(chino):只有長褲的卡其算正式線索,卡其色 T 恤、卡其短褲不算
 // (2026-10-19 評論:畫面寫「深藍斜紋棉休閒短褲」有「卡其褲」,算正式,讓人懷疑分類)
-const isLongPants = (item) => item?.part === "lowerbody" && !/短褲|shorts/.test(itemText(item));
+const isLongPants = (item) => item?.part === "lowerbody" && chosenCut(item) !== "shorts" && !/短褲|shorts/.test(itemText(item));
 // 英文標籤拼字撞到線索(驗收 2026-10-19):sweatshirt 含 shirt → 大學T、衛衣被當正式;sweater 含 sweat → 毛衣被當運動;
 // t-shirt 含 shirt → T 恤被當正式。比對前先換成不會撞到的說法
 const styleText = (item) => {
@@ -501,7 +523,7 @@ const styleText = (item) => {
     .replace(/sweatshirt/g, " sweat-crew ").replace(/sweater/g, " knit ").replace(/t-shirt/g, " tee ");
   return isLongPants(item) ? text : text.replace(/卡其|chino/g, " ");
 };
-const isShorts = (item) => /短褲|shorts/.test(itemText(item));
+const isShorts = (item) => chosenCut(item) === "shorts" || /短褲|shorts/.test(itemText(item));
 
 /** 單品對某 formality 的貼合度。權重刻意 ≥1.2 —— 主迴圈每組帶 ±1.6 抖動,太小的偏好會被抖動吃掉
  *  (見主迴圈註解);但「說了正式就穩定挑正式」是要蓋過抖動的『持續偏好』,不是機率性出場,所以夠大就行。*/
@@ -572,7 +594,8 @@ const CUE_ZH = {
 const SLOT_WORDS = [
   { slot: "wholebody_up", words: ["襯衫外套", "棒球外套", "外套", "夾克", "大衣", "風衣", "罩衫", "球衣"] },
   { slot: "upperbody", words: ["帽t", "衛衣", "大學t", "襯衫", "polo", "t恤", "tee", "毛衣", "針織", "背心", "長袖", "短袖", "上衣", "衣服"] },
-  { slot: "lowerbody", words: ["牛仔褲", "西裝褲", "短褲", "長褲", "褲子", "褲"] },
+  { slot: "dress", words: ["連身裙", "洋裝"] },   // 排在下身前面:「連身裙」裡有「裙」
+  { slot: "lowerbody", words: ["牛仔褲", "西裝褲", "短褲", "長褲", "褲子", "褲", "短裙", "長裙", "裙子", "裙"] },
   { slot: "shoes", words: ["拖鞋", "涼鞋", "皮鞋", "球鞋", "慢跑鞋", "靴", "鞋"] },
   { slot: "socks", words: ["襪"] },
   { slot: "bag", words: ["後背包", "背包", "側背包", "腰包", "包包", "包"] },
@@ -599,6 +622,10 @@ const CATEGORY_ALIASES = {
   "西裝褲": ["西裝褲", "slacks", "打褶"],
   "短褲": ["短褲", "shorts"],
   "長褲": ["長褲", "pants", "trousers"],
+  "裙子": ["裙", "skirt"],
+  "裙": ["裙", "skirt"],
+  "洋裝": ["洋裝", "連身裙", "dress"],
+  "連身裙": ["洋裝", "連身裙", "dress"],
   "後背包": ["後背包", "backpack"],
   "背包": ["背包", "backpack"],
   "腰包": ["腰包", "waist"],
@@ -626,7 +653,7 @@ const NO_LINKS = ["還有", "跟", "和", "及", "與", "或", "、"];
 // 「不要外套太厚」「不要褲子太緊」講的是樣子,不是不要那件
 const NOT_EXCLUDE_AFTER = ["太", "很", "那麼", "這麼", "過", "要", "得"];
 // 講這些字 = 那一格整個不要(「不要外套」是不穿外套);其他字只避開那一類(「不要短褲」照樣要穿褲子)
-const WHOLE_SLOT_WORDS = new Set(["外套", "上衣", "衣服", "褲", "褲子", "鞋", "鞋子", "襪", "襪子", "包", "包包", "眼鏡", "墨鏡", "手錶", "手環", "錶", "皮帶", "腰帶", "項鍊", "戒指", "帽子", "帽", "圍巾"]);
+const WHOLE_SLOT_WORDS = new Set(["外套", "上衣", "衣服", "洋裝", "連身裙", "褲", "褲子", "鞋", "鞋子", "襪", "襪子", "包", "包包", "眼鏡", "墨鏡", "手錶", "手環", "錶", "皮帶", "腰帶", "項鍊", "戒指", "帽子", "帽", "圍巾"]);
 const CORE_NAME = { upperbody: "上衣", lowerbody: "下身", shoes: "鞋子" };
 const CLAUSE_BREAK = /[\s,，。.!！?？、;；:：]/;
 let slotWordList = null;
@@ -776,7 +803,11 @@ function applyExclusions(items, locked, exclude) {
       out.applied.push(ex.word);
       continue;
     }
-    const hit = exclusionTest(ex);
+    const listed = exclusionTest(ex);
+    // 「不要裙子」:洋裝也是裙子,有上衣和下身可穿就一起避開
+    const skirts = /裙/.test(ex.word) && ex.slot === "lowerbody";
+    const hit = skirts && ["upperbody", "lowerbody"].every((part) => out.items.some((item) => item.part === part && !listed(item)))
+      ? (item) => item.part === "dress" || listed(item) : listed;
     const rest = out.items.filter((item) => !hit(item));
     if (rest.length === out.items.length) { out.notes.push(`櫃裡沒有${ex.word},「不要${ex.word}」不用特別避開`); continue; }
     if (CORE_SLOT.has(ex.slot) && !rest.some((item) => item.part === ex.slot)) {
@@ -1095,7 +1126,7 @@ export function parseRequest(text) {
 
   const descriptors = detectDescriptors(t);
   const phrase = phraseOf(t, color?.word);
-  const spec = { slot: slotHit?.slot || null, category: slotHit?.category || null, color, descriptors, phrase };
+  const spec = { slot: slotHit?.slot || null, category: slotHit?.category || null, color, descriptors, phrase, cut: cutWish(t) };
   // 嫌身上這件(「不要這件上衣」「褲子不好看」):換一件別的。上衣、褲子、鞋沒明講「脫」就不脫(不要這件上衣 ≠ 打赤膊)
   const another = { kind: "swap", raw, slot: slotHit?.slot, category: null, color: null, descriptors: [], phrase: null, another: true, disliked: dislikes };
   if (slotHit && wantsRemove && !wantsSwap) {
@@ -1137,6 +1168,26 @@ function textMatches(item, phrase) {
 
 /** 在指定槽位找最符合「品類＋顏色」的單品。回 { item, exact } 或 null(這類沒東西)。
  *  excludeId:「換一件」沒指定顏色品類時,排除身上那件,不然會換回同一件。 */
+/* 「換成薄外套」「換成短褲」:照單品的長短、厚薄那一欄對(garmentCut.js),不只看名字(2026-12-23 驗收:叫「黑色外套」、選了厚的,
+   被當成薄外套換上)。near:差一點也行(一般外套離薄、厚都只差一級,帽T 也是長袖),換了但講「最接近」 */
+const CUT_WISHES = [
+  [/薄(的|一點的?)?外套/, "wholebody_up", "light", ["mid"]], [/厚(的|一點的?)?外套/, "wholebody_up", "heavy", ["mid"]],
+  [/短袖/, "upperbody", "short", []], [/長袖/, "upperbody", "long", ["thick"]], [/厚上衣/, "upperbody", "thick", []],
+  [/短褲/, "lowerbody", "shorts", []], [/長褲/, "lowerbody", "pants", []], [/短裙/, "lowerbody", "miniskirt", []], [/長裙/, "lowerbody", "skirt", []],
+];
+function cutWish(text) {
+  const hit = CUT_WISHES.find(([pattern]) => pattern.test(text));
+  return hit && !/洋裝|連身裙/.test(text) ? { part: hit[1], cut: hit[2], near: hit[3] } : null;
+}
+/** "hit" 對上｜"near" 差一點｜"miss" 不是｜"" 沒講、或那件沒選長短(名字沒寫,不敢說不是) */
+function cutMatch(item, wish) {
+  if (!wish || item.part !== wish.part) return "";
+  const cut = cutIdOf(item);
+  if (cut === wish.cut) return "hit";
+  if (wish.near.includes(cut)) return "near";
+  return item.part === "wholebody_up" || chosenCut(item) ? "miss" : "";
+}
+
 export function findItemForSwap(items, spec, wearLog = {}, excludeId = null) {
   const descriptors = spec.descriptors || [];
   const owned = items.filter((it) => !it.wishlist);
@@ -1164,6 +1215,9 @@ export function findItemForSwap(items, spec, wearLog = {}, excludeId = null) {
       catHit = aliases.some((a) => text.includes(a.toLowerCase()));
       score += catHit ? 4 : -2.5;
     }
+    const cut = cutMatch(it, spec.cut);
+    if (cut === "hit") { score += 4; if (aliases && !catHit) { catHit = true; score += 6.5; } }   // 名字沒寫「短褲」、那一欄選了短褲的也算
+    else if (cut) score -= cut === "near" ? 1 : 4;
     if (spec.color) {
       const byName = spec.color.words.some((w) => (it.name || "").includes(w));
       const hsls = itemColors(it).map(hexToHsl);
@@ -1182,13 +1236,13 @@ export function findItemForSwap(items, spec, wearLog = {}, excludeId = null) {
     }
     score += recencyPenalty(it, wearLog) * 0.3;
     if (excludeId && it.id === excludeId) score -= 5;
-    return { it, score, catHit, colorHit, descHit, textHit };
+    return { it, score, catHit, colorHit, descHit, textHit, cut };
   }).sort((a, b) => b.score - a.score);
   const best = scored[0];
-  const exact = (!aliases || best.catHit) && (!spec.color || best.colorHit) && best.descHit;
+  const exact = (!aliases || best.catHit) && (!spec.color || best.colorHit) && best.descHit && (!best.cut || best.cut === "hit");
   // 顏色沒對上時,另外找顏色對、同一格的那件,給「櫃裡沒有黑色襯衫,黑色的有…」用
   const altColor = spec.color && !best.colorHit ? scored.find((s) => s.colorHit && (!spec.slot || s.it.part === spec.slot))?.it || null : null;
-  return { item: best.it, exact, textHit: best.textHit, catHit: !aliases || best.catHit, colorHit: !spec.color || best.colorHit, altColor };
+  return { item: best.it, exact, textHit: best.textHit, catHit: !aliases || best.catHit, colorHit: !spec.color || best.colorHit, cutHit: best.cut !== "miss", altColor };
 }
 
 /* ---------- 主入口 ---------- */
@@ -1213,6 +1267,7 @@ function materialsOf(list) {
  * 每一格濾完沒東西就退回那一格全部,不會因為濾太嚴而少一件。
  */
 export function randomOutfit(items, weather = null) {
+  items = settledItems(items);
   const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
   const byPart = (part) => items.filter((item) => item.part === part && !item.wishlist);
   const narrow = (list, keep) => { const kept = list.filter(keep); return kept.length ? kept : list; };
@@ -1222,7 +1277,15 @@ export function randomOutfit(items, weather = null) {
   const wantOuter = feels === null ? null : needOuter(feels, weather.rainProb ?? 0);
   const outfit = {};
 
-  const tops = byPart("upperbody");
+  const bottoms = byPart("lowerbody");
+  const allTops = byPart("upperbody");
+  // 洋裝一件抵上衣＋下身:照件數擲骰子;有天氣就先濾掉太冷、太熱的
+  const allDresses = byPart("dress");
+  const dresses = feels === null ? allDresses : allDresses.filter((dress) => !known(dress) || dressFits(dress, feels));
+  const pairs = Math.min(allTops.length, bottoms.length);
+  const wearDress = dresses.length > 0 && Math.random() < dresses.length / (dresses.length + pairs);
+  if (wearDress) outfit.dress = pickOne(dresses);
+  const tops = wearDress ? [] : allTops;
   if (tops.length) {
     // 要穿外套的天氣,上衣本身薄一點(外套那份照 recommendOutfit 打 8 折算)
     const topTarget = target === null ? null : wantOuter ? Math.max(1, target - 2.4) : target;
@@ -1234,15 +1297,15 @@ export function randomOutfit(items, weather = null) {
     if (wantOuter === null) {
       if (Math.random() < 0.45) outfit.wholebody_up = pickOne(outers);
     } else if (wantOuter) {
-      const need = (target - (known(outfit.upperbody || {}) ? outfit.upperbody.warmth : 1)) / 0.8;
+      const inner = outfit.dress || outfit.upperbody || {};
+      const need = (target - (known(inner) ? inner.warmth : 1)) / 0.8;
       outfit.wholebody_up = pickOne(narrow(outers, (outer) => !known(outer) || Math.abs(outer.warmth - need) <= 1.5));
     } else if (Math.random() < 0.25) {
       const thin = outers.filter((outer) => known(outer) && outer.warmth <= 1);   // 熱天只會敞開披一件薄的
       if (thin.length) outfit.wholebody_up = pickOne(thin);
     }
   }
-  const bottoms = byPart("lowerbody");
-  if (bottoms.length) {
+  if (bottoms.length && !wearDress) {
     outfit.lowerbody = pickOne(feels === null ? bottoms : narrow(bottoms, (bottom) => !known(bottom)
       || (feels < 22 ? bottom.warmth > 1 : feels >= 30 ? bottom.warmth <= 3 : true)));
   }
@@ -1276,9 +1339,9 @@ export function rainOnlySlots(intent, worn, weather, items = []) {
   // 「下雨 想穿黑色」「下雨換件上衣」:還講了顏色或品類(palette 只認「全黑」「大地色」這類),不是只講雨
   const raw = (intent.raw || "").toLowerCase();
   if (detectColor(raw) || detectSlot(raw)) return null;
-  if (!(worn.upperbody || worn.shirt) || !worn.lowerbody) return null;
+  if (!worn.dress && (!(worn.upperbody || worn.shirt) || !worn.lowerbody)) return null;
   const release = [], stuck = [];
-  for (const slot of ["upperbody", "shirt", "lowerbody", "wholebody_up", "shoes", "bag"]) {
+  for (const slot of ["upperbody", "shirt", "lowerbody", "dress", "wholebody_up", "shoes", "bag"]) {
     const item = worn[slot];
     if (item?.rainOk !== false) continue;
     const part = slot === "shirt" ? "upperbody" : slot;
@@ -1305,7 +1368,7 @@ export function rainOnlySlots(intent, worn, weather, items = []) {
 export function recommendOutfit(items, weather, wearLog, intent = null, locked = {}, avoid = null, taste = null) {
   // 「不要外套」「不要短褲」:挑之前就排掉(鎖住的那件也一樣),理由裡講照做了哪些、哪些做不到
   const exclusion = applyExclusions(items, locked, intent?.exclude);
-  items = exclusion.items;
+  items = settledItems(exclusion.items);
   locked = exclusion.locked;
   // 次數 ≥ 99 = 這件一定不要(「換一件上衣」時身上那件)
   const seen = (item, weight) => {
@@ -1321,8 +1384,12 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
   // 鎖成 null = 這格空著、不要挑(只說「下雨」時身上沒有的那幾格,見 rainOnlySlots)
   const pool = (part) => (locked[part] ? [locked[part]] : locked[part] === null ? [] : byPart(part));
   const tops = pool("upperbody"), bottoms = pool("lowerbody");
+  // 洋裝(2026-12-23)一件抵上衣＋下身。鎖了上衣或下身就不挑洋裝;鎖了洋裝就圍著它配
+  const halfLocked = Boolean(locked.upperbody || locked.lowerbody);
+  const allDresses = halfLocked && !locked.dress ? [] : pool("dress").filter((dress) => locked.dress || seen(dress, 1) > -50);
+  const hasPair = tops.length > 0 && bottoms.length > 0;
   // 講缺什麼,畫面上才知道下一步要加哪一件(審查 F36:舊版只說「不夠」)
-  if (!tops.length || !bottoms.length) {
+  if (!hasPair && !allDresses.length) {
     const missing = !tops.length && !bottoms.length ? "上衣和下身" : !tops.length ? "上衣" : "下身";
     const need = [!tops.length && "上衣 1 件", !bottoms.length && "下身 1 件"].filter(Boolean).join("、");
     return { error: `還差${need}就能配`, missing };
@@ -1385,9 +1452,18 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
   // 短褲:30° 以上幾乎都穿,28–29° 偏短褲,以下不加分
   const shortsBonus = weather.feelsLike >= 30 ? 2.5 : weather.feelsLike >= 28 ? 1.2 : 0;
 
+  // 這次穿洋裝還是上衣＋下身:先擲骰子再挑。跟敞開的薄外套同一個道理,幾件洋裝跟上千組上衣×下身一起比分數,抖動會讓洋裝幾乎不出現。
+  // 機率照件數:3 件洋裝、9 件下身 → 四分之一。體感不合的不算;講了色系的只算合色系的;沒有上衣或下身就只能穿洋裝
+  const fitDresses = allDresses.filter((dress) => locked.dress || (dressFits(dress, weather.feelsLike) && fitsPalette(dress)));
+  const wearDress = Boolean(locked.dress) || !hasPair
+    || (fitDresses.length > 0 && Math.random() < fitDresses.length / (fitDresses.length + Math.min(tops.length, bottoms.length)));
+  const bodies = wearDress
+    ? (fitDresses.length ? fitDresses : allDresses).map((dress) => [dress, [null]])
+    : tops.map((top) => [top, bottoms]);
+
   const combos = [];
-  for (const top of tops) {
-    for (const bottom of bottoms) {
+  for (const [top, legs] of bodies) {
+    for (const bottom of legs) {
       for (const outer of outers.length ? outers : [null]) {
         const worn = [top, bottom, outer].filter(Boolean);
         let score = 0;
@@ -1400,12 +1476,13 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
         if (weather.feelsLike <= 20 && top.warmth <= 1) score -= 3;
 
         // 2) 下身:熱天短褲加分,冷天短褲扣分
-        if (bottom.warmth <= 1 && intent?.formality !== "formal") score += shortsBonus;
-        if (weather.feelsLike < 20 && bottom.warmth <= 1) score -= 3;
+        const bareLegs = Boolean(bottom) && bottom.warmth <= 1;
+        if (bareLegs && intent?.formality !== "formal") score += shortsBonus;
+        if (weather.feelsLike < 20 && bareLegs) score -= 3;
         // 20–23° 也還不是短褲天;為了保暖才穿外套,下面卻穿短褲,更怪(2026-10-05 示範衣櫃模擬:560 次裡 119 次)。
         // 下雨套防風外套配短褲照舊可以:台灣的雨天常這樣穿,褲管不會濕
-        else if (weather.feelsLike < 23 && bottom.warmth <= 1) score -= 1.8;
-        if (outer && !useOpenLayer && bottom.warmth <= 1 && weather.feelsLike < 24) score -= 2;
+        else if (weather.feelsLike < 23 && bareLegs) score -= 1.8;
+        if (outer && !useOpenLayer && bareLegs && weather.feelsLike < 24) score -= 2;
 
         // 3) 下雨:怕雨單品扣分
         // (扣 4.5:要蓋過「全黑」這類指定色系的 +1.3／-3,不然為了顏色穿真皮外套淋雨)
@@ -1424,12 +1501,12 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
         if (inPalette) for (const item of worn) score += paletteItemScore(item, inPalette, strict);
 
         // 4.8) 自己的選擇:穿過、收藏過的組合加分,說過不好看的扣分(taste.js)
-        if (taste) score += tasteOf(top, bottom) + tasteOf(top, outer) + tasteOf(bottom, outer);
+        if (taste) score += tasteOf(top, bottom) + tasteOf(top, outer) + tasteOf(bottom, outer);   // 洋裝沒有下身:pairScore 遇到空的回 0
 
         // 5) 最近穿過降權;剛剛推薦過的也往後排(鎖住的那格不算)
         for (const item of worn) score += recencyPenalty(item, wearLog);
-        if (!locked.upperbody) score += seen(top, 1.4);
-        if (!locked.lowerbody) score += seen(bottom, 1.4);
+        if (!locked.upperbody && !locked.dress) score += seen(top, 1.4);
+        if (bottom && !locked.lowerbody) score += seen(bottom, 1.4);
         if (!locked.wholebody_up) score += seen(outer, 1.4);
 
         combos.push({ top, bottom, outer, score });
@@ -1440,7 +1517,7 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
   // 6) 不取最高分:從接近最高分的組合裡依分數抽,連按才有變化(見 pickByScore)
   const best = pickByScore(combos);
 
-  const outfit = { upperbody: best.top, lowerbody: best.bottom };
+  const outfit = wearDress ? { dress: best.top } : { upperbody: best.top, lowerbody: best.bottom };
   if (best.outer) outfit.wholebody_up = best.outer;
 
   const chosen = [best.top, best.bottom, best.outer].filter(Boolean);
@@ -1456,7 +1533,7 @@ export function recommendOutfit(items, weather, wearLog, intent = null, locked =
   for (const shoe of shoePool) {
     let score = colorScore([...chosen, shoe]).score + recencyPenalty(shoe, wearLog) + intentItemScore(shoe, intent) + Math.random() * 1.2;
     score += shoeClash(shoe, best.top, best.bottom, best.outer, intent?.formality === "sporty");   // 拖鞋不配襯衫、皮鞋不配運動褲
-    if (taste) score += tasteOf(shoe, best.top) + tasteOf(shoe, best.bottom);
+    if (taste) score += tasteOf(shoe, best.top) + (best.bottom ? tasteOf(shoe, best.bottom) : 0);
     score += paletteItemScore(shoe, inPalette, strict) + seen(shoe, 0.8);
     if (weather.feelsLike >= 30 && shoe.warmth <= 1) score += 0.8;   // 熱到爆就別穿包腳的
     if (weather.feelsLike < 20 && shoe.warmth <= 1) score -= 3;      // 反過來,涼了別穿薄鞋

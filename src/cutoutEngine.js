@@ -3,7 +3,8 @@
    (2026-10-27 桌機 RTX 5070 實測:平均 0.001、正中央 0,CPU 是 0.52、正中央 1),選不到東西,先不用。
    CPU 每次 segment 都要整個重算(1.1.0 的 CPU 版沒有把 setImage 那段存起來),桌機約 3.5 秒、手機 unknown,
    所以放在 Worker 裡算,畫面不會凍住。 */
-import { MODEL_BYTES, MODEL_PATH, WASM_BYTES, WASM_DIR } from "./cutoutAssets.js";
+import { mainBody } from "./garmentCrop.js";
+import { MODEL_BYTES, MODEL_PATH, SORT_BYTES, SORT_PATH, WASM_BYTES, WASM_DIR } from "./cutoutAssets.js";
 
 /* MediaPipe 每 60 秒把使用統計 POST 到 Google(odml.pa.googleapis.com;不含照片,套件 README:
    "MediaPipe Tasks APIs send metrics about the performance and utilization of the APIs in your app to Google"),
@@ -63,6 +64,10 @@ async function fetchBytes(url, key, signal) {
   return bytes;
 }
 
+// module Worker 裡 importScripts 不能用,要 ES module 版的載入程式;頁面上用一般版,沒有 WebAssembly SIMD 的用 nosimd
+const wasmName = async (FilesetResolver) => (inWorkerScope ? "vision_wasm_module_internal"
+  : (await FilesetResolver.isSimdSupported()) ? "vision_wasm_internal" : "vision_wasm_nosimd_internal");
+
 export function loadSegmenter() {
   if (loading) return loading;
   controller = new AbortController();
@@ -72,9 +77,7 @@ export function loadSegmenter() {
   blockMetrics();
   const attempt = (async () => {
     const { FilesetResolver, InteractiveSegmenter } = await import("@mediapipe/tasks-vision");
-    // module Worker 裡 importScripts 不能用,要 ES module 版的載入程式;頁面上用一般版,沒有 WebAssembly SIMD 的用 nosimd
-    const name = inWorkerScope ? "vision_wasm_module_internal"
-      : (await FilesetResolver.isSimdSupported()) ? "vision_wasm_internal" : "vision_wasm_nosimd_internal";
+    const name = await wasmName(FilesetResolver);
     const [wasm, model] = await Promise.all([
       fetchBytes(`${WASM_DIR}/${name}.wasm`, "wasm", signal),
       fetchBytes(MODEL_PATH, "model", signal),
@@ -169,4 +172,72 @@ export async function segment(file, strokes, key = file) {
     imageOnModel = session.token;
   }
   return maskToBlob(session.canvas, segmenter.segment(strokes));
+}
+
+/* ---------- 認衣服(2026-12-23) ---------- */
+/* 去背後的圖 → 一串數字(MobileNet V3 的特徵),garmentSort.js 拿去分上衣、外套、褲子、裙子、洋裝、鞋。
+   跟去背同一套運算程式(tasks-vision),只多下載一個小模型;運算程式第二次從瀏覽器快取拿。
+   縮法要跟訓練時一模一樣:白底、置中、224×224、不拉扁(work/autosort-2026-12-23/embed3.mjs)。 */
+const SORT_SIDE = 224;
+let sorter = null, sorterTries = 0;
+
+export function loadSorter() {
+  if (sorter) return sorter;
+  blockMetrics();
+  sorterTries += 1;
+  const attempt = (async () => {
+    await loading?.catch(() => {});   // 去背的還在載就等它:兩個一起載會搶同一個全域的載入程式
+    const { FilesetResolver, ImageEmbedder } = await import("@mediapipe/tasks-vision");
+    const name = await wasmName(FilesetResolver);
+    const response = await fetch(SORT_PATH, AbortSignal.timeout ? { signal: AbortSignal.timeout(120000) } : {});   // 卡住的下載兩分鐘後放掉,下次用到再重抓
+    if (!response.ok) throw new Error(`認衣服的模型下載失敗(HTTP ${response.status})`);
+    const model = new Uint8Array(await response.arrayBuffer());
+    if (model.length !== SORT_BYTES) throw new Error(`認衣服的模型大小不對(${model.length})`);
+    // 載入程式網址後面加 ?sort:Worker 裡它是 ES module,同一個網址只會執行一次,去背那次用完就被清掉了,
+    // 第二個模型會說「ModuleFactory not set」(2026-12-23 實測)。網址不同才會再執行一次(失敗重試也要換一個);30 萬位元組,wasm 本體照舊從快取拿
+    return ImageEmbedder.createFromOptions(
+      { wasmLoaderPath: new URL(`${WASM_DIR}/${name}.js${inWorkerScope ? `?sort=${sorterTries}` : ""}`, self.location.origin).href, wasmBinaryPath: new URL(`${WASM_DIR}/${name}.wasm`, self.location.origin).href },
+      {
+        baseOptions: { modelAssetBuffer: model, delegate: "CPU" },
+        runningMode: "IMAGE",
+        ...(typeof OffscreenCanvas !== "undefined" ? { canvas: new OffscreenCanvas(1, 1) } : {}),   // 為什麼要給:見 loadSegmenter
+      },
+    );
+  })();
+  sorter = attempt;
+  attempt.catch(() => { if (sorter === attempt) sorter = null; });
+  return attempt;
+}
+
+/* 上半截放大的那個視角:左右各切掉 15%、只留上面 60%(領子、門襟、拉鍊都在這裡) */
+const UPPER = { side: 0.15, height: 0.6 };
+
+/** 原圖、左右翻轉各一份 { whole, upper } */
+export async function embedGarment(blob) {
+  const embedder = await loadSorter();
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const { canvas: body, box } = mainBody(bitmap);   // 碎屑不算,外框貼著主體
+    const [x, y, w, h] = box;
+    const boxes = {
+      whole: box,
+      upper: [x + Math.round(w * UPPER.side), y, Math.max(8, Math.round(w * (1 - 2 * UPPER.side))), Math.max(8, Math.round(h * UPPER.height))],
+    };
+    const canvas = canvasOf(SORT_SIDE, SORT_SIDE);
+    const context = canvas.getContext("2d");
+    const embed = ([left, top, width, height], side) => {
+      const scale = Math.min(SORT_SIDE / width, SORT_SIDE / height);
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, SORT_SIDE, SORT_SIDE);
+      context.imageSmoothingQuality = "high";
+      context.translate(SORT_SIDE / 2, SORT_SIDE / 2);
+      context.scale(side * scale, scale);
+      context.drawImage(body, left, top, width, height, -width / 2, -height / 2, width, height);
+      return Float32Array.from(embedder.embed(canvas).embeddings[0].floatEmbedding);
+    };
+    return [1, -1].map((side) => ({ whole: embed(boxes.whole, side), upper: embed(boxes.upper, side) }));
+  } finally {
+    bitmap.close?.();
+  }
 }

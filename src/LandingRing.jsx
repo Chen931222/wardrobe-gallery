@@ -15,7 +15,7 @@ import { LogoHome } from "./Brand.jsx";
 //   - 點聚焦中的衣服或資訊卡 → 開完整詳情(ItemViewer);點空白處 → 退回圓環
 //   所有移動都是一次性 CSS transition(900ms),不是持續動畫。
 const PICK = 12;
-const SLOT_LABEL = { upperbody: "上衣", wholebody_up: "外套", lowerbody: "下身", socks: "襪子", shoes: "鞋子", bag: "包款", eyewear: "眼鏡", wrist: "手錶手環", belt: "皮帶", necklace: "項鍊", ring: "戒指", accessories_up: "配件", carry: "小物" };
+const SLOT_LABEL = { upperbody: "上衣", wholebody_up: "外套", lowerbody: "下身", dress: "洋裝", socks: "襪子", shoes: "鞋子", bag: "包款", eyewear: "眼鏡", wrist: "手錶手環", belt: "皮帶", necklace: "項鍊", ring: "戒指", accessories_up: "配件", carry: "小物" };
 
 // 每類單品的「基準寬度」,以上衣攤平肩寬為 1.0(現實約 55cm)。
 // 只定義寬度 —— 高度交給照片本身的長寬比推算,所以長褲自然比短褲長、
@@ -24,6 +24,7 @@ const WIDTH_FACTOR = {
   wholebody_up: 1.08,   // 外套比上衣再寬一點
   upperbody: 1.0,
   lowerbody: 0.74,      // 褲頭寬約 40cm
+  dress: 0.9,
   shoes: 0.5,
   socks: 0.36,
   bag: 0.55,
@@ -539,7 +540,7 @@ export function LandingRing({ items, onOpen, onEnter, onWearOutfit, onSync = nul
               </p>
               <p className="landing-strip-head">今日推薦</p>
               <ul className="landing-strip-pieces">
-                {["wholebody_up", "upperbody", "lowerbody", "shoes"].filter((slot) => dailyOutfit[slot]).slice(0, 4).map((slot) => (
+                {["wholebody_up", "upperbody", "lowerbody", "dress", "shoes"].filter((slot) => dailyOutfit[slot]).slice(0, 4).map((slot) => (
                   <li key={slot}><b>{SLOT_LABEL[slot]}</b>{dailyOutfit[slot].name}</li>
                 ))}
               </ul>

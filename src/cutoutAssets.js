@@ -11,5 +11,11 @@ export const MODEL_PATH = `${CUTOUT_BASE}/${MODEL_FILE}`;
 export const MODEL_SOURCE = "https://storage.googleapis.com/mediapipe-models/interactive_segmenter_v2/magic_touch/int8/1/interactive_segmentation.task";
 export const MODEL_BYTES = 30525312;
 export const MODEL_SHA256 = "38431bc66b883404e8397f74c3579404315b9b52b04a46c6346fe906a7309b03";   // 2026-10-27 第一次下載時算的
+// 認衣服用的小模型(2026-12-23,garmentSort.js):MobileNet V3 影像特徵,檔案內嵌的說明寫 Apache License 2.0(MediaPipe);路徑釘在版本 1
+export const SORT_FILE = "mobilenet-v3-large-1.tflite";
+export const SORT_PATH = `${CUTOUT_BASE}/${SORT_FILE}`;
+export const SORT_SOURCE = "https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_large/float32/1/mobilenet_v3_large.tflite";
+export const SORT_BYTES = 10889458;
+export const SORT_SHA256 = "11af3c560dfeed7737cb4c03c23bf52a8403020784192d4dea0b74862a12828d";   // 2026-12-23 第一次下載時算的
 // 下載進度的分母:模型＋運算程式(有 SIMD 的版本;舊瀏覽器用 nosimd,小一點,差不多)
 export const WASM_BYTES = 12997248 + 335393;

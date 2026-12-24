@@ -1,7 +1,7 @@
 // [本 fork 新增] 上游 tandpfun/wardrobe 沒有此檔,整份由本 fork 撰寫。
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowClockwise, ArrowCounterClockwise, Eraser, HandTap, PaintBucket, Plus, SpinnerGap, X } from "@phosphor-icons/react";
-import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessLength, guessPart, guessSleeve, looksTilted, productUrlProblem, refillGaps, rotateBlob, saveLocalItem, shrinkImage, SLEEVE_NOUN, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
+import { cropBlob, deleteLocalItem, findUrl, garmentColors, guessPart, looksTilted, productUrlProblem, refillGaps, rotateBlob, saveLocalItem, shrinkImage, TILT_PARTS, trimTransparent } from "./localWardrobe.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
 import { fetchBrandProduct, fetchProductPage, parseBrandLink, partFromName, partFromProduct, sameProduct, tidyProductName } from "./brandLink.js";
 import { findSameStyle, findSimilar, fitChoices, kindChoices, kindLabel } from "./wishCheck.js";
@@ -16,6 +16,7 @@ import { track } from "./analytics.js";
 import { autoNamedKind } from "./standIns.js";
 import { colorName, swapNameColor } from "./recommend.js";
 import { nameChoices } from "./garmentCut.js";
+import { KINDS, REST_KINDS, sortGarment } from "./garmentSort.js";
 import { STAND_IN_COLORS } from "./standIns.js";
 import { Recolor } from "./Recolor.jsx";
 import { BATCH_MAX, BatchAdd } from "./BatchAdd.jsx";
@@ -205,17 +206,21 @@ const STORE_PARTS = ["upperbody", "wholebody_up", "lowerbody", "shoes", "bag"];
    「灰色上衣」「黑色褲子」。不上傳照片、不另外下載模型;品牌從照片認不出來,只有貼連結才有。
    「下身」當名字不像話,叫褲子(站主 104 件的下身大多是褲子;裙子猜錯了自己改) */
 const NAME_NOUN = { lowerbody: "褲子", bag: "包", accessories_up: "配件", carry: "小物" };
-/* cut:照形狀猜的 "long"／"short"。上衣寫成「灰色長袖上衣」(2026-11-29,guessSleeve),下身寫成「黑色短褲」(2026-11-30,guessLength;
-   以前單張新增的下身一律叫「褲子」,推薦當長褲)。推薦看品名分冷熱 */
-const CUT_NOUN = { upperbody: SLEEVE_NOUN, lowerbody: { long: "長褲", short: "短褲" } };
-export const autoName = (color, part, cut = null) => (part ? `${colorName(color) || ""}${CUT_NOUN[part]?.[cut] || NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
+/* cut:看照片認的長短、厚薄(garmentSort.js,2026-12-23;以前照輪廓猜,只分得出長短)。上衣寫成「灰色長袖上衣」,下身寫成「黑色短褲」,
+   外套寫成「黑色厚外套」。推薦看品名分冷熱 */
+const CUT_NOUN = {};
+for (const { part, cut, noun } of Object.values(KINDS)) if (cut) (CUT_NOUN[part] ||= {})[cut] = noun;
+export const autoName = (color, part, cut = null, noun = null) => (part ? `${colorName(color) || ""}${noun || CUT_NOUN[part]?.[cut] || NAME_NOUN[part] || PARTS[part]?.singular || ""}` : "");
 
 // 品名已經講了長短(或厚薄)的字:有這些就照名字,不照形狀(garmentCut.js、wishCheck guessWarmth 認的字)
 const NAME_SAYS_CUT = {
   upperbody: /短袖|五分袖|半袖|七分袖|長袖|背心|無袖|毛衣|針織|毛絨|刷毛|法蘭絨|開襟(?!領)|帽T|連帽|衛衣|大學T|厚上衣|short[- ]?sleeve|long[- ]?sleeve|tank|sleeveless/i,
   lowerbody: /短褲|短裙|長褲|長裙|\bshorts\b/i,
+  wholebody_up: /薄外套|防風|風衣|罩衫|襯衫|牛仔|西裝|針織|開襟|連帽|帽T|羽絨|大衣|皮衣|騎士|羊毛|厚外套|鋪棉|毛呢|雪衣/,
+  dress: /短袖|無袖|細肩|長袖|針織|毛衣|刷毛|厚/,
 };
-const CUT_PARTS = ["upperbody", "lowerbody"];
+const CUT_PARTS = Object.keys(NAME_SAYS_CUT);
+const CUT_TOPIC = { upperbody: "袖長", lowerbody: "褲長", wholebody_up: "厚薄", dress: "袖長" };
 const storeName = (draft) => [draft.name.trim(), `${draft.fit || ""}${draft.kind || ""}`].filter(Boolean).join(" ");
 
 /** 框往外多留 10% 再去背:框得太貼,模型看不到背景,中間色的條紋會被去成半透明、旁邊留一條陰影(審查 F19)。去背完再裁回原本的框。 */
@@ -725,7 +730,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     const source = recolorRef.current.shown === draft.blob ? recolorRef.current.source : draft.blob;
     const url = URL.createObjectURL(source);
     setError("");
-    setRecoloring({ url, source, item: { image: url, name: draft.name.trim() || autoName(draft.color, draft.part || shapePart, shapeCut) || "這件", color: draft.color } });
+    setRecoloring({ url, source, item: { image: url, name: draft.name.trim() || nameFor(draft, seen) || "這件", color: draft.color } });
   };
   const closeRecolor = () => {
     setRecoloring((current) => { if (current) URL.revokeObjectURL(current.url); return null; });
@@ -807,42 +812,70 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
 
   // 照片放歪了(2026-11-02 本人):去背好就看一次,上衣、外套、下身斜了 25° 以上才講。分類還沒選就照形狀猜那一類來判
   const [tilt, setTilt] = useState(null);
-  const [shapePart, setShapePart] = useState(null);   // 沒選分類時,照去背形狀猜的(名稱預填用)
-  // 照形狀猜的長短(名稱預填、常用名稱排序用):上衣短袖／長袖(guessSleeve),下身短褲／長褲(guessLength,2026-11-30)。
-  // 放歪的不猜;店裡比一下(store)不走這裡,存成「X色上衣」
-  const [shapeCut, setShapeCut] = useState(null);
   useEffect(() => {
     setTilt(null);
-    setShapeCut(null);
     if (!draft?.blob || store) return undefined;
     let alive = true;
     (async () => {
       let bitmap = null;
       try {
         bitmap = await createImageBitmap(draft.blob);
-        const part = draft.part || guessPart(bitmap);
-        if (alive && !draft.part) setShapePart(part);
-        const result = TILT_PARTS.includes(part) ? looksTilted(bitmap) : null;
+        const result = TILT_PARTS.includes(draft.part || guessPart(bitmap)) ? looksTilted(bitmap) : null;
         if (alive && result?.tilted) setTilt(result);
-        if (alive && part === "upperbody" && !result?.tilted) setShapeCut(guessSleeve(bitmap));
-        if (alive && part === "lowerbody" && !result?.tilted) setShapeCut(guessLength(bitmap));
       } catch { /* 讀不到就不講 */ } finally { bitmap?.close?.(); }
     })();
     return () => { alive = false; };
   }, [draft?.blob, draft?.part, store]);
 
+  // 看照片認是哪一種(2026-12-23,garmentSort.js):有把握就直接當那一類,沒把握的在名稱上面問一句。
+  // 店裡比一下(store)自己選種類,不走這裡。sortRef 留著那次的結果,按存的時候還沒算完就等它
+  const [sorted, setSorted] = useState(null);
+  const [askRest, setAskRest] = useState(false);   // 三顆按鈕按了「都不是」
+  const sortRef = useRef(null);
+  useEffect(() => {
+    setSorted(null);
+    setAskRest(false);
+    sortRef.current = null;
+    if (!draft?.blob || store) return undefined;
+    let alive = true;
+    const attempt = sortGarment(draft.blob).catch((cause) => { console.warn(cause); return null; });
+    sortRef.current = attempt;
+    attempt.then((result) => { if (alive) setSorted(result); });
+    return () => { alive = false; };
+  }, [draft?.blob, store]);
+
+  /* 這件算哪一類:自己選的 → 打的名字(「牛仔褲」) → 看照片認的。cut 是那一類裡的長短、厚薄:
+     按鈕點的(draft.picked)優先,再來是照片在「那一類」裡最像的那種(選了外套就只在外套裡挑) */
+  const read = (now, result) => {
+    const named = partFromName((now?.name || "").trim());
+    const seen = result ? KINDS[result.kind].part : null;
+    const part = now?.part || named || seen;
+    const picked = now?.picked && KINDS[now.picked].part === part ? now.picked : null;
+    const kind = picked || result?.ranked.find((id) => KINDS[id].part === part) || null;
+    return {
+      part, kind, cut: kind ? KINDS[kind].cut : null,
+      // 照片有把握、類別也對得上才算確定;其他都還是猜的
+      sure: Boolean(picked) || Boolean(result?.sure && kind === result.kind),
+      partSure: Boolean(picked) || (!now?.part && Boolean(named)) || Boolean(result?.partSure && kind === result.kind),
+      unsure: !picked && !named && Boolean(result?.unsure && kind === result.kind),
+      noun: picked ? KINDS[picked].noun : result && kind === result.kind ? result.noun : null,
+    };
+  };
+  const seen = read(draft, draft ? sorted : null);   // 存完 draft 先清空,sorted 晚一拍才清
+  const nameFor = (now, info) => autoName(now.color, info.part, info.cut, info.noun);
+
   /* 常用名稱(2026-11-30 本人「加入常用的命名服裝名稱,選擇會根據短褲袖列出」):點一個,名稱變成「顏色＋那個字」。
-     上衣、下身照形狀猜的長短排第一行,標「看形狀猜的」;選了分類就照選的。字都對過推薦認得的冷熱(garmentCut.js NAME_CHOICES) */
+     看照片認的那一組排第一行,標「看照片認的」;選了分類就照選的。字都對過推薦認得的冷熱(garmentCut.js NAME_CHOICES) */
   const nameRows = () => {
-    const part = draft?.part || shapePart;
-    const groups = draft && !draft.pending ? nameChoices(part, shapeCut) : [];
+    const { part, cut } = seen;
+    const groups = draft && !draft.pending ? nameChoices(part, cut) : [];
     if (!groups.length) return null;
     const color = colorName(draft.color) || "";
     return (
       <div className="add-name-choices" role="group" aria-label="常用名稱，點一下填進去">
         {groups.map((group) => (
           <div key={group.label || part} className="add-name-row">
-            {group.label && <span className="add-name-group">{group.label}{group.cut && group.cut === shapeCut ? <small>看形狀猜的</small> : null}</span>}
+            {group.label && <span className="add-name-group">{group.label}{cut && (group.cut === cut || group.also === cut) && !draft.picked ? <small>看照片認的</small> : null}</span>}
             <span className="add-name-items">
               {group.nouns.map((noun) => {
                 const value = `${color}${noun}`;
@@ -859,17 +892,33 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     );
   };
 
-  // 名字沒寫袖長、褲長時,存之前就講會照形狀當成什麼、是猜的(存檔那段同一套條件)
+  // 名字沒寫袖長、褲長、厚薄時,存之前就講會照照片當成什麼(存檔那段同一套條件)
   const cutNote = () => {
-    if (!draft || draft.pending || !shapeCut) return null;
-    // 分類跟存檔同一套:選了用選的,沒選先看打的名字、再看形狀;形狀猜的是別的分類就不會存,也不講(驗收:打「牛仔褲」卻說先當短袖)
-    const part = draft.part || partFromName(draft.name.trim()) || shapePart;
-    if (!CUT_PARTS.includes(part) || (draft.part || shapePart) !== part) return null;
-    const name = draft.name.trim() || autoName(draft.color, part, shapeCut);
-    if (NAME_SAYS_CUT[part].test(name) || (draft.chip?.cut && draft.chip.value === name && draft.chip.part === part)) return null;
-    const top = part === "upperbody";
-    const word = top ? (shapeCut === "long" ? "長袖" : "短袖") : (shapeCut === "long" ? "長褲" : "短褲");
-    return <small className="add-hint add-cut-note">名字沒寫{top ? "袖長" : "褲長"}，照照片形狀先當{word}（猜的）。不對的話，存了之後點開那件改。</small>;
+    if (!draft || draft.pending || !seen.cut || draft.picked) return null;
+    const { part, cut, kind, sure } = seen;
+    const name = draft.name.trim();
+    if (!name || NAME_SAYS_CUT[part].test(name) || (draft.chip?.cut && draft.chip.value === name && draft.chip.part === part)) return null;
+    if (part === "wholebody_up" && cut === "mid") return null;   // 一般外套本來就是這樣算,不用講
+    return <small className="add-hint add-cut-note">名字沒寫{CUT_TOPIC[part]}，看照片先當{KINDS[kind].label}{sure ? "" : "（猜的）"}。不對的話，存了之後點開那件改。</small>;
+  };
+
+  // 照片正下方講認成哪一種(2026-12-23):分類欄在很下面,直接按「加入衣櫃」的人看不到。
+  // 有把握就一句話帶過;沒把握才問,最像的三種點一個,點了還留著,點錯可以換
+  const kindAsk = () => {
+    if (!draft?.blob || !sorted || (draft.part && !draft.picked) || partFromName(draft.name.trim())) return null;
+    if (sorted.sure) return <p className="add-kind-ask is-sure" role="status">自動分好了：<b>{KINDS[sorted.kind].label}</b>。不對的話，往下改分類。</p>;
+    return (
+      <div className="add-kind-ask" role="group" aria-label="這件是哪一種">
+        <p role="status">{sorted.ask}</p>
+        <span>
+          {(askRest ? REST_KINDS : sorted.options).map((id) => (
+            <button key={id} type="button" aria-pressed={draft.picked === id} onClick={() => setDraft((current) => ({ ...current, part: KINDS[id].part, picked: id }))}>{KINDS[id].label}</button>
+          ))}
+          {!sorted.onlyCut && !askRest && <button type="button" onClick={() => setAskRest(true)}>都不是</button>}
+        </span>
+        <small className="add-hint">都不是就往下選分類；不選也能存，之後再改。</small>
+      </div>
+    );
   };
 
   const tooSmall = box.w < 0.05 || box.h < 0.05;
@@ -882,19 +931,21 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     () => (draftUrl ? existing.find((item) => item.sourceUrl && sameProduct(item.sourceUrl, draftUrl)) : null),
     [draftUrl, existing],
   );
+  // 沒選分類也比得出「櫃裡已經有」:照片有把握就用認出來的那一類(2026-12-23 以前要自己選了才會提醒)
+  const surePart = draft ? draft.part || (seen.partSure ? seen.part : null) : null;
   const similar = useMemo(
-    () => (draft?.part ? findSimilar({ part: draft.part, name: draft.name, color: draft.color }, existing) : []),
-    [draft?.part, draft?.name, draft?.color, existing],
+    () => (surePart ? findSimilar({ part: surePart, name: draft.name, color: draft.color }, existing) : []),
+    [surePart, draft?.name, draft?.color, existing],
   );
   const dupes = sameLink ? [sameLink] : similar;
   // 「數量 +1」只給真的同一款(同連結,或品名、品牌、細節、顏色都對得上);只是「很像」的照樣提醒,但不給 +1(2026-10-08)
   const sameStyle = useMemo(
-    () => (draft?.part ? findSameStyle({ id: null, part: draft.part, name: draft.name, color: draft.color, brand: draft.brand || undefined, sourceUrl: draftUrl }, existing, { brandOf, sameProduct }) : []),
-    [draft?.part, draft?.name, draft?.color, draft?.brand, draftUrl, existing],
+    () => (surePart ? findSameStyle({ id: null, part: surePart, name: draft.name, color: draft.color, brand: draft.brand || undefined, sourceUrl: draftUrl }, existing, { brandOf, sameProduct }) : []),
+    [surePart, draft?.name, draft?.color, draft?.brand, draftUrl, existing],
   );
   // 很像的分成已經有的、想買的:只比到想買的那件,舊版還是寫「櫃裡已經有 1 件」(審查 F57)
   const similarText = () => {
-    const kind = kindLabel({ part: draft.part, name: draft.name });
+    const kind = kindLabel({ part: surePart, name: draft.name });
     const owned = similar.filter((item) => !item.wishlist).length;
     const wished = similar.length - owned;
     if (owned && wished) return `櫃裡已經有 ${owned} 件同色的${kind},想買的裡還有 ${wished} 件,確定還要再加?`;
@@ -914,34 +965,34 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
     const draft = { ...draftState, ...over };
     const typed = draft.name.trim();
     setError("");
-    // 分類改選填(2026-10-21):要人先選分類才能存,加第一件多一道關卡。
-    // 沒選就猜:先看品名(「襯衫」「牛仔褲」),再看去背後的形狀(localWardrobe guessPart);猜的標 partGuessed,衣櫃格子會提醒點一下改
-    let partGuessed = false;
+    // 分類選填(2026-10-21):沒選就先看打的名字(「襯衫」「牛仔褲」),再看照片(garmentSort.js);還沒算完等一下,最多 6 秒。
+    // 照片有把握的不標「猜的」;沒把握又沒點的標 partGuessed,衣櫃格子會提醒點一下改
+    const result = sorted || (sortRef.current ? await Promise.race([sortRef.current, new Promise((resolve) => { setTimeout(() => resolve(null), 6000); })]) : null);
+    const info = read(draft, result);
+    let partGuessed = false, kindUnsure = false;
     if (!draft.part) {
-      let guessed = partFromName(typed);
-      if (!guessed && draft.blob) {
+      if (!info.part && draft.blob) {
         let bitmap = null;
-        try { bitmap = await createImageBitmap(draft.blob); guessed = guessPart(bitmap); } catch { /* 讀不到就當上衣 */ } finally { bitmap?.close?.(); }
+        try { bitmap = await createImageBitmap(draft.blob); info.part = guessPart(bitmap); } catch { /* 讀不到就當上衣 */ } finally { bitmap?.close?.(); }
       }
-      draft.part = guessed || "upperbody";
-      partGuessed = true;
+      draft.part = info.part || "upperbody";
+      partGuessed = !info.partSure;
+      kindUnsure = partGuessed && Boolean(info.unsure);
     }
-    const name = typed || autoName(draft.color, draft.part, shapeCut) || (draft.wishlist ? "想買的單品" : "新單品");
-    // 名字沒寫袖長、褲長就照形狀猜的存(2026-11-30 本人衣櫃:貼連結的「寬鬆版PK布Polo衫(GAP)」是長袖,名字沒寫,當短袖)。
-    // 存成單品頁那個「短袖還是長袖」(cut),點開可以改回「照名字猜」。形狀是照存檔時的分類猜的才用
-    // 2026-11-30 補(本人「修第 1 項」):①在「短袖」那行點了「Polo衫」就是短袖,照點的那一行,不算猜的(舊版會被形狀蓋成長袖);
-    // ②形狀猜的另外標 cutGuessed:衣櫃格子、單品頁都寫「猜的」。形狀猜袖長,短袖有 17% 會說成長袖(29 件錯 5 件),不能存得像是自己選的
-    const cutField = (value) => (draft.part === "lowerbody" ? { short: "shorts", long: "pants" }[value] : value) || null;
-    const cutFree = CUT_PARTS.includes(draft.part) && !NAME_SAYS_CUT[draft.part].test(name);
-    const pickedCut = cutFree && draft.chip?.cut && draft.chip.value === name && draft.chip.part === draft.part ? cutField(draft.chip.cut) : null;
-    const guessedCut = cutFree && !pickedCut && shapeCut && (draftState.part || shapePart) === draft.part ? cutField(shapeCut) : null;
-    const cut = pickedCut || guessedCut;
+    const name = typed || nameFor(draft, { ...info, part: draft.part }) || (draft.wishlist ? "想買的單品" : "新單品");
+    // 名字沒寫袖長、褲長、厚薄就照照片認的存(2026-11-30 本人衣櫃:貼連結的「寬鬆版PK布Polo衫(GAP)」是長袖,名字沒寫,當短袖)。
+    // 存成單品頁那一欄(cut),點開可以改回「照名字猜」。
+    // ①在「短袖」那行點了「Polo衫」就是短袖,照點的那一行;②按鈕點的(draft.picked)照點的;③照片認的,沒把握才標 cutGuessed
+    const cutFree = CUT_PARTS.includes(draft.part) && (!typed || !NAME_SAYS_CUT[draft.part].test(name));
+    const pickedCut = cutFree && draft.chip?.cut && draft.chip.value === name && draft.chip.part === draft.part ? draft.chip.cut : null;
+    const cut = pickedCut || (cutFree ? info.cut : null);
+    const guessedCut = Boolean(cut) && !pickedCut && !info.sure && !partGuessed;
     // 存不進去要講(2026-10-21 iPad 無痕實測:舊版沒接這個錯,按了「加入衣櫃」什麼都沒發生,表單也不關)
     try {
       await saveLocalItem({
         id: draft.id,
         name,
-        ...(cut ? { cut, cutGuessed: Boolean(guessedCut) } : {}),
+        ...(cut ? { cut, cutGuessed: guessedCut } : {}),
         part: draft.part,
         color: draft.color,
         secondaryColor: draft.secondaryColor,
@@ -955,6 +1006,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
         // 填了才存;沒填之後看品名、網址猜。已經有的不存網址,所以商品連結的網域讀到的品牌要現在存
         brand: canonicalBrand(draft.brand) || brandInUrl(link?.url) || undefined,
         partGuessed,
+        kindUnsure,
       });
     } catch (cause) {
       console.error(cause);
@@ -1387,6 +1439,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
                 </p>
               )}
             </div>
+            {kindAsk()}
             {rotateButtons()}
             {recolorButton()}
             {fillToggle()}
@@ -1458,7 +1511,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
               <input
                 value={draft.name}
                 onChange={(event) => setDraft((current) => ({ ...current, name: event.target.value }))}
-                placeholder={autoName(draft.color, draft.part || shapePart, shapeCut) ? `沒填就叫「${autoName(draft.color, draft.part || shapePart, shapeCut)}」` : draft.wishlist ? "例:GU 寬版牛仔褲" : "例:白色帆布鞋"}
+                placeholder={nameFor(draft, seen) ? `沒填就叫「${nameFor(draft, seen)}」` : draft.wishlist ? "例:GU 寬版牛仔褲" : "例:白色帆布鞋"}
               />
             </label>
             {nameRows()}
@@ -1487,9 +1540,9 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
               <span>分類</span>
               <select
                 value={draft.part}
-                onChange={(event) => setDraft((current) => ({ ...current, part: event.target.value }))}
+                onChange={(event) => setDraft((current) => ({ ...current, part: event.target.value, picked: null }))}
               >
-                <option value="">不選,幫我猜</option>
+                <option value="">{seen.part && !draft.part ? `自動：${seen.kind ? KINDS[seen.kind].label : PARTS[seen.part].singular}` : "自動分類"}</option>
                 {PART_GROUPS.map((group) => (
                   <optgroup key={group.id} label={group.label}>
                     {group.parts.map((part) => (
@@ -1498,7 +1551,7 @@ export function AddGarment({ onAdded, existing = [], openRequest = 0, onOpenHand
                   </optgroup>
                 ))}
               </select>
-              {!draft.part && <small className="add-hint">不選也能存:會照品名和形狀猜一個,猜錯在衣櫃裡點那件改。</small>}
+              {!draft.part && <small className="add-hint">{!sorted ? "不用選，去背好會自己分。" : seen.sure ? "看照片分的，不對就在這裡改。" : "不太確定，選一下比較準；不選也能存。"}</small>}
             </label>
 
             {draft.wishlist && (

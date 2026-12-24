@@ -28,7 +28,7 @@ import { Wiped } from "./Wiped.jsx";
 import { QuickStart } from "./QuickStart.jsx";
 import { UpdatesSheet } from "./Updates.jsx";
 import { useIndexIndicator } from "./useIndexIndicator.js";
-import { CLOSET_CUTS, CUT_CHOICES, chosenCut, closetCut, warmthWithCut } from "./garmentCut.js";
+import { CLOSET_CUTS, CUT_CHOICES, CUT_WORDS, bottomCut, chosenCut, closetCut, cutIdOf, warmthWithCut } from "./garmentCut.js";
 import { hasUnseenUpdates } from "./updates.js";
 import { demoCloset } from "./demoCloset.js";
 import { PART_GROUPS, PART_ORDER, PARTS } from "./parts.js";
@@ -84,16 +84,22 @@ const tagLabel = (tag) => TAG_ZH[String(tag).toLowerCase()] || tag;
 /* 衣櫃搜尋(2026-10-08 本人:「可以增加搜尋欄?用關鍵字」)。
    範圍是整個衣櫃(含想買的),不管目錄停在哪一類:停在「上衣」搜「褲」什麼都沒有,會以為壞了。
    比對品名、品牌、分類、款式、版型、顏色(品名寫的和色碼猜的)、標籤(英文和中文)。空格隔開的每個詞都要對到:「黑 短褲」。 */
-const SEARCH_PART_WORDS = { upperbody: "衣服 上身", wholebody_up: "夾克", lowerbody: "褲子 褲 裙子", shoes: "鞋", socks: "襪", bag: "包包 包" };
+const SEARCH_PART_WORDS = { upperbody: "衣服 上身", wholebody_up: "夾克", dress: "連身裙 裙子", shoes: "鞋", socks: "襪", bag: "包包 包" };
 // 標籤裡跟品牌同名的不算(COACH 包的標籤 coach 會被翻成「教練外套」,搜「外套」就冒出一個包)
 const tagsBesidesBrand = (item) => {
   const brand = (brandOf(item) || "").toLowerCase();
   return (item.tags || []).filter((tag) => String(tag).toLowerCase() !== brand);
 };
+/* 加完好幾件之後講的那句:有幾件還沒確認是哪一種。都確認過就不講(2026-12-23,以前一律說「分類是猜的」) */
+const guessedNote = (list) => {
+  const count = list.filter((item) => item.partGuessed && !item.wishlist).length;
+  return count ? `;有 ${count} 件還沒確認是哪一種,到衣櫃點開那件選一下` : "";
+};
 function searchTextOf(item) {
   const part = PARTS[item.part] || {};
   return [
-    item.name, brandOf(item), part.label, part.singular, part.short, SEARCH_PART_WORDS[item.part], kindLabel(item), fitOf(item),
+    CUT_CHOICES[item.part] ? CUT_WORDS[cutIdOf(item)] : "",   // 名字沒寫、單品頁選了「厚外套」「短裙」的也搜得到
+    item.name, brandOf(item), part.label, part.singular, part.short, SEARCH_PART_WORDS[item.part], item.part === "lowerbody" ? (bottomCut(item).skirt ? "裙子" : "褲子") : "", kindLabel(item), fitOf(item),
     // 顏色只用品名寫的(沒寫才用色碼猜):色碼常猜錯,軍綠短褲被猜成黑色,搜「黑」就會冒出來
     colorLabel(item.name, item.color),
     ...tagsBesidesBrand(item), ...tagsBesidesBrand(item).map(tagLabel),
@@ -208,7 +214,7 @@ function readEdits() {
 // cut(2026-11-30):上衣短袖／長袖／厚上衣、下身短褲／長褲,單品頁自己選的(garmentCut.js)。沒選 = null,照名字猜
 const EDIT_FIELDS = ["name", "part", "color", "secondaryColor", "tags", "price", "priceCurrency", "quantity", "brand", "note", "rainOk", "cut"];
 // 只有這幾類問怕不怕雨:襪子跟著鞋留著,配件不因為雨換(rainOnlySlots 也只看這幾格)
-const RAIN_PARTS = new Set(["upperbody", "lowerbody", "wholebody_up", "shoes", "bag"]);
+const RAIN_PARTS = new Set(["upperbody", "lowerbody", "dress", "wholebody_up", "shoes", "bag"]);
 const rainOf = (value) => (typeof value === "boolean" ? value : null);
 const cutOf = (value) => (Object.values(CUT_CHOICES).flat().some(([id]) => id === value) ? value : null);
 const qtyOf = (value) => Math.min(99, Math.max(1, Math.floor(Number(value)) || 1));
@@ -315,9 +321,9 @@ function GalleryItem({ item, selected, onOpen, onDelete, favorite = false, picki
         {favorite && <span className="fav-mark" aria-hidden="true"><Star size={13} weight="fill" /></span>}
         {pickable && <span className="pick-mark" aria-hidden="true">{picked && <Check size={14} weight="bold" />}</span>}
         {qtyOf(item.quantity) > 1 && <span className="qty-badge" aria-hidden="true">×{qtyOf(item.quantity)}</span>}
-        {item.partGuessed && !item.wishlist && <span className="guess-badge" aria-hidden="true">分類是猜的</span>}
+        {item.partGuessed && !item.wishlist && <span className="guess-badge" aria-hidden="true">{item.kindUnsure ? "還沒確認分類" : "分類是猜的"}</span>}
         {/* 長短是照形狀猜的(2026-11-30):分類也是猜的就只標分類,點開兩個都看得到 */}
-        {!item.partGuessed && item.cutGuessed && chosenCut(item) && !item.wishlist && <span className="guess-badge" aria-hidden="true">{item.part === "upperbody" ? "袖長" : "褲長"}是猜的</span>}
+        {!item.partGuessed && item.cutGuessed && chosenCut(item) && !item.wishlist && <span className="guess-badge" aria-hidden="true">{CUT_TOPIC[item.part] || "長短"}是猜的</span>}
         {/* 代表款(2026-10-29):不是自己拍的,點開那件按「換圖」換成自己的就消失。跟「分類是猜的」不會同時出現(代表款的分類是點的) */}
         {item.standIn && <span className="guess-badge is-stand-in" aria-hidden="true">代表款</span>}
       </button>
@@ -354,10 +360,11 @@ const BRAND_PREFIX = "brand:";
 // 衣櫃細分要保暖度:站主的是標的,自己加的照品名猜(同搭配頁 wearItems)
 const withWarmth = (item) => ({ ...item, warmth: warmthWithCut(item, guessWarmth) });
 // 單品頁「照名字猜(長袖)」:拿正在打的品名、分類,不算已經選的長短,照原本那套猜(站主的有標保暖度就用標的)
-const CUT_WORDS = { short: "短袖", long: "長袖", thick: "厚上衣", shorts: "短褲", pants: "長褲", skirt: "裙子" };
+const CUT_TOPIC = { upperbody: "袖長", lowerbody: "褲長", wholebody_up: "厚薄", dress: "袖長" };   // 格子上「○○是猜的」
 const cutGuessOf = (item, draft) => {
   const probe = { ...item, name: draft.name, part: draft.part, tags: draft.tags, cut: null };
-  return CUT_WORDS[closetCut({ ...probe, warmth: item.warmth ?? guessWarmth(probe) })] || "";
+  const cut = closetCut({ ...probe, warmth: item.warmth ?? guessWarmth(probe) });
+  return draft.part === "dress" ? { 1: "短袖、無袖", 2: "長袖" }[guessWarmth(probe)] || "厚的" : CUT_WORDS[cut] || "";
 };
 const brandFilterOf = (activeType) => (activeType.startsWith(BRAND_PREFIX) ? activeType.slice(BRAND_PREFIX.length) : null);
 const BRANDS_SHOWN = 10;   // 品牌多的話先列件數最多的幾個,其他按「其他 N 個」
@@ -632,7 +639,7 @@ function TagEditor({ tags, onChange }) {
 }
 
 /* 主角配什麼最能看出搭不搭(跟 wishCheck.js 的 PARTNER 一致):上衣看下身、下身看上衣、外套看上衣、鞋看下身 */
-const COLOR_PARTNER = { upperbody: "lowerbody", lowerbody: "upperbody", wholebody_up: "upperbody", shoes: "lowerbody", bag: "upperbody", socks: "shoes" };
+const COLOR_PARTNER = { upperbody: "lowerbody", lowerbody: "upperbody", dress: "shoes", wholebody_up: "upperbody", shoes: "lowerbody", bag: "upperbody", socks: "shoes" };
 
 /** 顏色區塊的主體:這個顏色在推薦裡是底色還是重點色、櫃裡有幾件跟它配得起來 */
 /* 「顏色抓錯了」的色票(2026-10-30):推薦引擎認得的 13 種顏色,每個色碼丟進 colorName 都叫回色票上那個名字
@@ -711,16 +718,16 @@ function ItemEditor({ draft, setDraft, cutGuess = "", guessedCut = null, onPickC
           「照名字猜」= 不記(null),後面寫現在猜成什麼。選了推薦照它分冷熱,衣櫃的細分、理由句也照它(garmentCut.js) */}
       {CUT_CHOICES[draft.part] && (
         <div className="field rain-field cut-field">
-          <span id="cut-label">{draft.part === "upperbody" ? "短袖還是長袖" : /裙|skirt/i.test(`${draft.name} ${(draft.tags || []).join(" ")}`) ? "長裙還是短裙" : "長褲還是短褲"}</span>
+          <span id="cut-label">{{ upperbody: "短袖還是長袖", lowerbody: "褲子還是裙子、長還是短", wholebody_up: "多厚", dress: "袖長和厚薄" }[draft.part]}</span>
           <div className="rain-row" role="group" aria-labelledby="cut-label">
-            {[[null, `照名字猜${cutGuess ? `（${cutGuess}）` : ""}`], ...CUT_CHOICES[draft.part].map(([id, word]) => [id, /裙|skirt/i.test(`${draft.name} ${(draft.tags || []).join(" ")}`) ? word.replace("褲", "裙") : word])].map(([value, label]) => (
+            {[[null, `照名字猜${cutGuess ? `（${cutGuess}）` : ""}`], ...CUT_CHOICES[draft.part]].map(([value, label]) => (
               <button key={label} type="button" className="quick-color" aria-pressed={(cutOf(draft.cut) || null) === value} onClick={() => setDraft((current) => ({ ...current, cut: value }))}>
                 {label}
                 {(cutOf(draft.cut) || null) === value && <Check size={14} weight="bold" aria-hidden="true" />}
               </button>
             ))}
           </div>
-          <small>{guessedCut && cutOf(draft.cut) === guessedCut ? <b className="cut-guessed">現在亮著的這個是加進來時照照片形狀猜的，不對就改；按儲存後不再標「猜的」。</b> : null}推薦照這個分冷熱，衣櫃的短袖、長袖、長褲、短褲也照這個分。「照名字猜」看品名，例如寫了「長袖」「毛衣」「短褲」。</small>
+          <small>{guessedCut && cutOf(draft.cut) === guessedCut ? <b className="cut-guessed">現在亮著的這個是加進來時看照片猜的，不對就改；按儲存後不再標「猜的」。</b> : null}推薦照這個分冷熱，衣櫃裡的細分也照這個。{draft.part === "wholebody_up" ? "薄外套：防風、襯衫外套；一般：牛仔、夾克、西裝；厚外套：羽絨、大衣、鋪棉。" : "「照名字猜」看品名，例如寫了「長袖」「毛衣」「短褲」。"}</small>
         </div>
       )}
 
@@ -938,8 +945,8 @@ function WishLinkEditor({ item, onSetUrl, disabled = false }) {
   );
 }
 
-const PIECE_ORDER = ["wholebody_up", "upperbody", "lowerbody", "shoes", "bag", "socks", "eyewear", "wrist"];
-const PART_NAME = { upperbody: "上衣", lowerbody: "下身", wholebody_up: "外套", shoes: "鞋", bag: "包", socks: "襪子" };
+const PIECE_ORDER = ["wholebody_up", "upperbody", "lowerbody", "dress", "shoes", "bag", "socks", "eyewear", "wrist"];
+const PART_NAME = { upperbody: "上衣", lowerbody: "下身", dress: "洋裝", wholebody_up: "外套", shoes: "鞋", bag: "包", socks: "襪子" };
 
 /** 想買的那件:櫃裡有沒有很像的、跟已經有的能配出什麼。買之前看一眼用。
  *  店裡比一下(AddGarment)也用這個:那件還沒存,onOpen、onWearOutfit 給 null,縮圖不能點、沒有「穿上看看」 */
@@ -1101,7 +1108,7 @@ function ItemViewer({ item, gone = false, owned, onClose, onSave, onDelete, onWe
       brand: brandOf(item) || "",
       note: (item.note || "").trim(),
       rainOk: rainOf(item.rainOk),
-      cut: cutOf(item.cut),
+      cut: chosenCut(item) || cutOf(item.cut),   // 以前的「短裙」存成 shorts,這裡轉過來
     });
   }, [draft, item]);
 
@@ -1632,7 +1639,7 @@ export function App() {
     try {
       const mine = (await loadLocalItems())?.find((item) => item.id === id);
       if (!mine) return false;
-      const need = [mine.part !== "upperbody" && "上衣 1 件", mine.part !== "lowerbody" && "下身 1 件"].filter(Boolean).join("、");
+      const need = mine.part === "dress" ? "" : [mine.part !== "upperbody" && "上衣 1 件", mine.part !== "lowerbody" && "下身 1 件"].filter(Boolean).join("、");
       const extras = [mine.part !== "shoes" && "鞋子", mine.part !== "bag" && "包包"].filter(Boolean).join("、");
       // 分類是猜的:「還差下身」是照猜的那一類算的,猜錯就整句不對,講出來(2026-10-26 驗收)
       const guessed = mine.partGuessed ? `(分類是猜的,當成${PARTS[mine.part]?.label || "上衣"};不對的話到衣櫃點開那件改)` : "";
@@ -1640,7 +1647,7 @@ export function App() {
       rememberWearing(outfit, "mine");
       setPendingOutfit(outfit);
       // first:搭配頁靠這個分得出這不是推薦(主鈕照舊叫「今日推薦」),衣服變多時也把這句清掉
-      setPendingDaily({ first: true, reasons: [`第一件進櫃了,先穿在人台上${guessed}。還差${need}就能配一整套;${extras}有的話也加進來。`] });
+      setPendingDaily({ first: true, reasons: [`第一件進櫃了,先穿在人台上${guessed}。${need ? `還差${need}就能配一整套;` : "洋裝一件就算一套;"}${extras}有的話也加進來。`] });
       setView("styling");
       say(`「${mine.name || name}」加進衣櫃了,先穿上人台。`);
       return true;
@@ -1747,12 +1754,12 @@ export function App() {
         .map((item) => ({ ...item, warmth: warmthWithCut(item, guessWarmth) }));
     } catch { return false; }
     const has = (part) => mine.some((item) => item.part === part);
-    const need = [!has("upperbody") && !has("wholebody_up") && "上衣", !has("lowerbody") && "下身"].filter(Boolean);
+    const need = has("dress") ? [] : [!has("upperbody") && "上衣", !has("lowerbody") && "下身"].filter(Boolean);
     if (need.length) {
       setActiveType("all");
       setView("closet");
       window.scrollTo({ top: 0 });
-      say(`${saved} 件放進衣櫃了。還差${need.map((part) => `${part} 1 件`).join("、")}就能配一套;分類是猜的,猜錯的點開那件改。`);
+      say(`${saved} 件放進衣櫃了。還差${need.map((part) => `${part} 1 件`).join("、")}就能配一套${guessedNote(mine)}。`);
       return true;
     }
     say(`${saved} 件放進衣櫃了,正在照今天的天氣配一套…`);
@@ -1763,7 +1770,7 @@ export function App() {
       noteRecommendation(result.outfit, result.recalled);
       rememberWearing(result.outfit, "mine");
       setPendingOutfit(result.outfit);
-      setPendingDaily({ weather, reasons: [`剛放進衣櫃的 ${saved} 件,沒在清單上選過的,分類和上衣厚薄是猜的。配錯了到衣櫃點開那件改:推薦看品名分冷熱,例如寫「長袖」「毛衣」。`, ...(result.reasons || [])], details: result.details || [] });
+      setPendingDaily({ weather, reasons: [`剛放進衣櫃的 ${saved} 件一起配的${guessedNote(mine)}。`, ...(result.reasons || [])], details: result.details || [] });
       setView("styling");
       window.scrollTo({ top: 0 });
       say(`${saved} 件放進衣櫃了,照今天的天氣配了一套。`);
@@ -1868,7 +1875,7 @@ export function App() {
     // 分類是猜的那件,人改過分類(或存檔時確認過)就不再標(2026-10-21)
     // 長短是猜的那件(cutGuessed,2026-11-30)也一樣。兩個一次寫:分兩次寫,後寫的那次帶著舊的另一個標記,會把它蓋回來(驗收)
     if ((updatedItem.partGuessed || updatedItem.cutGuessed) && updatedItem.isLocal) {
-      const clear = { ...(updatedItem.partGuessed ? { partGuessed: false } : {}), ...(updatedItem.cutGuessed ? { cutGuessed: false } : {}) };
+      const clear = { ...(updatedItem.partGuessed ? { partGuessed: false, kindUnsure: false } : {}), ...(updatedItem.cutGuessed ? { cutGuessed: false } : {}) };
       updatedItem = { ...updatedItem, ...clear };
       updateLocalItem(updatedItem.id, clear).catch(() => {});
     }
@@ -2229,7 +2236,7 @@ export function App() {
                     setActiveType("all");
                     setView("closet");
                     window.scrollTo({ top: 0 });
-                    say(`${saved} 件放進衣櫃了。分類是猜的,猜錯的點開那件改。`);
+                    say(`${saved} 件放進衣櫃了。分錯的點開那件改。`);
                   }}
                   onAdded={async (wishlist, name, dream = false, id = null) => {
                     // 第一件(2026-10-21,行銷企劃第 0 週):加完不只說「加進衣櫃了」,直接穿上人台(firstLook)

@@ -85,6 +85,7 @@ function flatlayBoxes(has) {
   } else if (has("shirt")) b.shirt = upper;
   else b.upperbody = upper;
   b.lowerbody = { x: 0.06, y: 0.50, w: 0.46, h: 0.50 };
+  if (has("dress")) b.dress = outer ? { x: 0.20, y: 0.08, w: 0.42, h: 0.90 } : { x: 0.06, y: 0.04, w: 0.50, h: 0.92 };   // 一件從上到下
 
   const column = [
     ...["accessories_up", "eyewear", "necklace", "wrist", "ring", "belt", "carry", "socks"].filter(has).map((slot) => ({ slot, x: 0.70, w: 0.26, h: 0.14 })),
@@ -100,7 +101,7 @@ function flatlayBoxes(has) {
   for (const c of column) { b[c.slot] = { x: c.x, y, w: c.w, h: c.h * fit }; y += c.h * fit + gap; }
   return b;
 }
-const FLATLAY_ORDER = ["wholebody_up", "lowerbody", "shirt", "upperbody", "shoes", "bag", "accessories_up", "eyewear", "necklace", "wrist", "ring", "belt", "carry", "socks"];
+const FLATLAY_ORDER = ["wholebody_up", "dress", "lowerbody", "shirt", "upperbody", "shoes", "bag", "accessories_up", "eyewear", "necklace", "wrist", "ring", "belt", "carry", "socks"];
 
 function drawFlatlay(ctx, area, pieces) {
   const has = (slot) => pieces.some((p) => p.slot === slot);

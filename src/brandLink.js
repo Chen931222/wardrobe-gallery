@@ -146,6 +146,8 @@ const PART_WORDS = [
   // 開襟衫、拉鍊連帽(2026-11-30 本人衣櫃:站主那批 4 件被改成外套)。「開襟毛衣」「拉鍊連帽上衣」跟「毛衣」「上衣」同一個位置結束,
   // 這一行排在上衣前面,同位置算外套;「拉鍊口袋短袖上衣」「半拉鍊翻領毛衣」的上衣、毛衣在後面,照舊算上衣
   ["wholebody_up", /外套|夾克|大衣|風衣|背心外套|羽絨|教練|西裝|開襟(?:毛衣|針織衫|衫)|(?<!半)拉鍊連帽(?:上衣|帽T|衛衣)?|(?<!半)拉鍊帽T|\b(jackets?|coats?|blazers?|parkas?|windbreakers?|cardigans?)\b/i],
+  // 洋裝排在下身前面:「連身裙」跟「裙」同一個位置結束(2026-12-23)
+  ["dress", /洋裝|連[身衣]裙|\b(dress(?:es)?|gowns?)\b/i],
   ["lowerbody", /褲|裙|\b(pants|trousers|jeans|shorts|skirts?|chinos|joggers?|leggings)\b/i],
   ["upperbody", /T恤|襯衫|上衣|針織|毛衣|衛衣|帽T|大學T|POLO|Polo|背心|連帽|\b(t-?shirts?|tees?|shirts?|polos?|sweaters?|hoodies?|sweatshirts?|tops?|tanks?|knit)\b/i],
 ];

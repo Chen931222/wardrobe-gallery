@@ -27,7 +27,7 @@
 
 **放衣服進來**
 - **新增**（`src/AddGarment.jsx`）：
-  - 拍照或截圖，框出衣服，在瀏覽器裡去背。照片不上傳；第一次要下載約 44MB 的去背模型。
+  - 拍照或截圖，框出衣服，在瀏覽器裡去背。照片不上傳；去背後自動認是哪一種（上衣、外套、褲子、裙子、洋裝、鞋），沒把握的才問。第一次要下載約 55MB 的模型。
   - 去背的同時就能先填名稱和分類。
   - 單品頁可以換一張圖。
 - **貼商品連結**（`src/brandLink.js`、`functions/`）：
@@ -76,9 +76,11 @@
 
 ## 限制
 
-- 去背用 Google MediaPipe 的 MagicTouch v2（model card 寫 Apache-2.0），第一次要下載約 44MB（模型 30.5MB＋運算程式 13MB），
-  從這個網站自己的 `/cutout/` 下載，不連到別人的服務。這兩個檔不進 git：`node tools/prepare-cutout.mjs` 會下載固定版本（下載時核對大小和 sha256，之後只比大小）
+- 去背用 Google MediaPipe 的 MagicTouch v2（model card 寫 Apache-2.0），第一次要下載約 55MB（去背模型 30.5MB＋認衣服的模型 10.9MB＋運算程式 13MB），
+  從這個網站自己的 `/cutout/` 下載，不連到別人的服務。這幾個檔不進 git：`node tools/prepare-cutout.mjs` 會下載固定版本（下載時核對大小和 sha256，之後只比大小）
   （`npm run dev`、`npm run build` 之前自動跑）。手機訊號弱時第一次下載可能失敗，會提示改連 Wi-Fi。
+- 認衣服用 Google 的 MobileNet V3（檔案內嵌說明寫 Apache-2.0）取特徵，上面那層小分類器（`src/garmentSortModel.js`）是用公開的
+  [clothing-dataset](https://github.com/alexeygrigorev/clothing-dataset)（CC0）自己訓練的；資料集的照片不在這個 repo，也不在網站上。
   去背會點框的正中央；成雙的鞋只選到一隻、床單沙發被留下來時，用「點一下修」加進來或拿掉。
 - 朋友的衣服沒有雲端備份。iPhone 的 Safari 約一週沒開這個網站，可能清掉資料（加到主畫面的不會）。
   靠的是備份提醒和 ZIP；同步目前只開放給站主。

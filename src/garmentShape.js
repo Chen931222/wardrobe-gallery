@@ -114,6 +114,19 @@ export function measureShape({ data, width, height, channels = 4 }, slot) {
     // 肩線:從上往下第一排橫跨到身寬八成的地方(T 恤一開始就是肩;帽T 的帽子比肩窄,會跳過)
     const shoulder = rowsIn(0, 0.45).find((y) => spanAt(y) >= key * 0.8);
     anchor = shoulder ?? y0;
+  } else if (slot === "dress") {
+    // 洋裝(2026-12-23):腰寬,袖子以下、裙擺以上那一段最窄的地方(取 25 百分位,破洞不算);肩線同上衣,細肩帶的找不到寬的一排就用最上面
+    const widths = [], centers = [];
+    for (const y of rowsIn(0.25, 0.48)) {
+      const run = central(runsAt(y, true), cx);
+      if (!run) continue;
+      widths.push(run[1] - run[0] + 1);
+      centers.push((run[0] + run[1]) / 2);
+    }
+    key = Math.min(bw * 0.95, Math.max(bw * 0.28, percentile(widths, 0.25) ?? bw * 0.5));
+    axis = median(centers) ?? cx;
+    if (Math.abs(axis - (x0 + x1) / 2) > bw * 0.12) axis = (x0 + x1) / 2;
+    anchor = rowsIn(0, 0.25).find((y) => spanAt(y) >= key * 0.8) ?? y0;
   } else if (slot === "lowerbody") {
     // 腰寬:最上面那一截裡最寬的那段(取 90 百分位);抽繩、褲耳、標籤翹在最上面,窄,不算。
     // 那一截的高度用外框「寬」的 12% 算,不用高度:長褲的 15% 高已經到臀圍,比腰寬,量出來長褲就被畫短(第一版對照圖)

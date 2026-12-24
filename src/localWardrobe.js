@@ -269,7 +269,7 @@ export function localFullImage(id) {
   return fullPending.get(id);
 }
 
-export async function saveLocalItem({ id, name, part, color, secondaryColor, tags, blob, wishlist, dream, sourceUrl, price, priceCurrency, brand, partGuessed = false, standIn = false, cut = null, cutGuessed = false }) {
+export async function saveLocalItem({ id, name, part, color, secondaryColor, tags, blob, wishlist, dream, sourceUrl, price, priceCurrency, brand, partGuessed = false, kindUnsure = false, standIn = false, cut = null, cutGuessed = false }) {
   await putRecord({
     id, name, part, color, secondaryColor: secondaryColor || null,
     tags: tags || [], blob, createdAt: new Date().toISOString(),
@@ -281,6 +281,8 @@ export async function saveLocalItem({ id, name, part, color, secondaryColor, tag
     ...(brand ? { brand } : {}),
     // 分類是猜的(2026-10-21,分類改選填):衣櫃格子標一下,點開那件改分類就清掉
     ...(partGuessed ? { partGuessed: true } : {}),
+    // 自動分類很沒把握、還沒有人確認(2026-12-23):推薦先不拿來配(recommend.js settledItems),確認過就清掉
+    ...(partGuessed && kindUnsure ? { kindUnsure: true } : {}),
     // 代表款(2026-10-29,src/standIns.js):不是自己拍的,是示範衣櫃同一類換色;衣櫃格子標「代表款」,換圖就清掉
     ...(standIn ? { standIn: true } : {}),
     // 長短(2026-11-30):名字沒寫袖長、褲長時照形狀猜的,跟單品頁選的同一個欄位(garmentCut.js chosenCut)
@@ -670,7 +672,7 @@ export function tiltFromMask(on, W, H) {
   const right = (((90 - theta) % 180) + 180) % 180 || 180;
   return { tilted: Math.sqrt(long / short) >= 1.6 && degrees >= 25, degrees, turn: { right: Math.round(right), left: Math.round(right - 180) } };
 }
-export const TILT_PARTS = ["upperbody", "wholebody_up", "lowerbody"];
+export const TILT_PARTS = ["upperbody", "wholebody_up", "lowerbody", "dress"];
 
 /** 下身是短褲還是長褲,照去背修邊後的 高／寬(一次加好幾件 2026-11-0x 起就用這個;2026-11-30 單張新增也用)。
  *  平放的長褲 1.6 以上,短褲 1.2 以下。放歪的不能用(橫放的長褲 高／寬 很小) */

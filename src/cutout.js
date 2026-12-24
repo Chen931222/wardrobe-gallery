@@ -9,14 +9,14 @@
  *
  * 在 Worker 裡算(2026-10-07 本人回報「在等待去背時不能寫入細節」:主執行緒算的那幾秒整頁凍住,欄位打不了字);
  * 舊 Safari 開不了 module Worker、或 Worker 裡沒有 OffscreenCanvas、載不了 MediaPipe 的,照舊在主執行緒算。 */
-import { MODEL_BYTES, WASM_BYTES } from "./cutoutAssets.js";
+import { MODEL_BYTES, SORT_BYTES, WASM_BYTES } from "./cutoutAssets.js";
 import { inAppBrowser } from "./keepSafe.js";
 
 const MODEL_READY_KEY = "open-wardrobe-bgmodel-v2";   // v2(2026-10-27):換了模型,舊的「下載過」不算數
 export const modelReady = () => { try { return localStorage.getItem(MODEL_READY_KEY) === "1"; } catch { return false; } };
 
 const mb = (bytes) => Math.round(bytes / 1e6);
-export const MODEL_MB = mb(MODEL_BYTES + WASM_BYTES);   // 新增視窗的提示「第一次要下載約 N MB」
+export const MODEL_MB = mb(MODEL_BYTES + WASM_BYTES + SORT_BYTES);   // 新增視窗的提示「第一次要下載約 N MB」
 
 /* 進度:currentProgress 是正在等的那一件的回呼 (文字, 是否在下載)。字一秒最多換一次
    (狀態行是 aria-live,一直換讀屏會一直念);AddGarment 的看門狗只看「是否在下載」重新計時 */
@@ -194,6 +194,9 @@ export const fixCutout = (input, cut, { part = "", strong = false } = {}) => run
   { type: "fix", file: input, cut, part, strong },
   async () => (await import("./cutoutFix.js")).solidifyCutout(input, cut, { part, strong }),
 );
+
+/** 認衣服用的特徵(garmentSort.js):去背後的圖、左右翻轉各一條。照片一樣不離開這台 */
+export const embedCutout = (blob) => run({ type: "embed", file: blob }, async () => (await mainEngine()).embedGarment(blob));
 
 /** 測試用:現在是不是在 Worker 裡算 */
 export const cutoutInWorker = () => !workerBroken;

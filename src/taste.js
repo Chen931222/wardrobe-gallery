@@ -14,7 +14,7 @@ const TASTE_KEY = "open-wardrobe-taste-v1";
 const TODAY_KEY = "open-wardrobe-reco-today-v1";
 const LOOKS_KEY = "open-wardrobe-looks-v1";
 const LIMIT = 300;
-const CORE = ["upperbody", "lowerbody", "wholebody_up", "shoes"];
+const CORE = ["upperbody", "lowerbody", "dress", "wholebody_up", "shoes"];
 
 const today = () => new Date().toLocaleDateString("sv");
 function readList(key) {

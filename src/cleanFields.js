@@ -32,6 +32,7 @@ const FIELDS = {
   wishlist: Boolean,
   dream: Boolean,
   partGuessed: Boolean,
+  kindUnsure: Boolean,
   standIn: Boolean,
 };
 
